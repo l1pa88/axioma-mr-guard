@@ -23,6 +23,11 @@ from .sonarqube import SonarQubeClient, get_sonarqube_token
 from .yandex_tracker import YandexTrackerClient
 from .tracker_automation import apply_manual_tracker_fields, apply_tracker_automation
 
+try:
+    import winsound
+except ImportError:  # pragma: no cover - non-Windows fallback
+    winsound = None
+
 APP_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = APP_DIR / "config.toml"
 EXAMPLE_CONFIG = APP_DIR / "config.example.toml"
@@ -77,6 +82,7 @@ class MrGuardWindow:
         self.check_initial_values: dict[str, bool] = {key: False for key, _label in CHECK_OPTIONS}
         self.check_statuses: dict[tuple[str, str], tuple[str, tuple[dict[str, str], ...]]] = {}
         self.check_thread: threading.Thread | None = None
+        self.afl_alert_conditions: dict[str, set[str]] = {}
 
         self._configure_window()
         self._configure_styles()
@@ -151,6 +157,8 @@ class MrGuardWindow:
             }
             self.tracker_auto_atp_initial = False
             self.tracker_auto_release_initial = False
+            self.notify_afl_stage3_initial = True
+            self.notify_afl_needs_attention_initial = True
             self._initial_error = str(error)
             return
 
@@ -184,6 +192,8 @@ class MrGuardWindow:
         }
         self.tracker_auto_atp_initial = tracker.auto_set_atp if tracker else False
         self.tracker_auto_release_initial = tracker.auto_set_release if tracker else False
+        self.notify_afl_stage3_initial = config.notify_afl_stage3
+        self.notify_afl_needs_attention_initial = config.notify_afl_needs_attention
         self.check_initial_values = {
             key: bool((config.checks_enabled or {}).get(key, False)) for key, _label in CHECK_OPTIONS
         }
@@ -454,6 +464,26 @@ class MrGuardWindow:
         ttk.Label(general, text="Уровень журнала").grid(row=0, column=4, sticky="w")
         ttk.Combobox(general, textvariable=self.log_level_var, values=("DEBUG", "INFO", "WARNING", "ERROR"), width=10, state="readonly").grid(row=0, column=5, sticky="w", padx=(8, 0))
         general.columnconfigure(3, weight=1)
+
+        notifications = ttk.LabelFrame(self.settings_tab, text="Звуковые оповещения по MR AFL", padding=10)
+        notifications.pack(fill="x", pady=(0, 12))
+        self.notify_afl_stage3_var = tk.BooleanVar(value=self.notify_afl_stage3_initial)
+        self.notify_afl_needs_attention_var = tk.BooleanVar(value=self.notify_afl_needs_attention_initial)
+        ttk.Checkbutton(
+            notifications,
+            text="Статус 3 · ошибка",
+            variable=self.notify_afl_stage3_var,
+        ).pack(side="left", padx=(0, 24))
+        ttk.Checkbutton(
+            notifications,
+            text="Статус 0 · требуется внимание (Sonar 0, pipeline успешен и текущий)",
+            variable=self.notify_afl_needs_attention_var,
+        ).pack(side="left")
+        ttk.Label(
+            notifications,
+            text="Сигнал подаётся один раз при появлении условия; настройки сохраняются кнопкой «Сохранить настройки».",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(5, 0))
 
         linked_box = ttk.LabelFrame(self.settings_tab, text="Связанный проект заказчика", padding=10)
         linked_box.pack(fill="x", pady=(0, 12))
@@ -735,6 +765,8 @@ class MrGuardWindow:
                     raise ValueError("Укажите ID полей АТП и Релиз.")
                 if re.compile(tracker_values["release_label_pattern"]).groups < 1:
                     raise ValueError("Regex метки релиза должен содержать capture group с номером.")
+            notify_stage3 = self.notify_afl_stage3_var.get()
+            notify_attention = self.notify_afl_needs_attention_var.get()
             self.config_path.parent.mkdir(parents=True, exist_ok=True)
             self.config_path.write_text(self._serialize_config(), encoding="utf-8")
             load_config(self.config_path)
@@ -742,6 +774,14 @@ class MrGuardWindow:
             messagebox.showerror("Не удалось сохранить", str(error), parent=self.root)
             return
         self.config_source = self.config_path
+        if notify_stage3 and not self.notify_afl_stage3_initial:
+            for conditions in self.afl_alert_conditions.values():
+                conditions.discard("stage3")
+        if notify_attention and not self.notify_afl_needs_attention_initial:
+            for conditions in self.afl_alert_conditions.values():
+                conditions.discard("needs_attention")
+        self.notify_afl_stage3_initial = notify_stage3
+        self.notify_afl_needs_attention_initial = notify_attention
         self._refresh_project_list()
         self._refresh_token_status()
         messagebox.showinfo("Сохранено", "Настройки сохранены.", parent=self.root)
@@ -818,6 +858,14 @@ class MrGuardWindow:
             for key, variable in self.check_vars.items()
         )
         rows.append("")
+        rows.extend(
+            [
+                "[notifications]",
+                f"afl_stage3 = {'true' if self.notify_afl_stage3_var.get() else 'false'}",
+                f"afl_needs_attention = {'true' if self.notify_afl_needs_attention_var.get() else 'false'}",
+                "",
+            ]
+        )
         return "\n".join(rows)
 
     @staticmethod
@@ -1269,6 +1317,7 @@ class MrGuardWindow:
         self._apply_afl_results_sort()
         self._restore_table_view(self.afl_results, view_state)
         self._start_code_matching()
+        self._update_afl_sound_alerts()
         self.linked_rendered_this_cycle = True
 
     @staticmethod
@@ -1399,34 +1448,86 @@ class MrGuardWindow:
         self.afl_data[row_id] = result
 
     @staticmethod
-    def _afl_row_tags(mr: dict[str, Any], *tags: str) -> tuple[str, ...]:
-        """Compose AFL row tags, prioritizing stage 3 and ready stage-0 MRs."""
+    def _has_afl_stage_three(mr: dict[str, Any]) -> bool:
         labels = mr.get("labels", ())
         if isinstance(labels, str):
             labels = (labels,)
-        if any(re.match(r"^\s*3(?:\s*[-–—:]|\s*$)", str(label)) for label in labels):
-            # Treeview tags can compete for row background colors (for example,
-            # linked-pair or doubtful-link). Make the stage-3 error color
-            # unambiguous instead of combining it with another row color.
-            return ("afl-stage-error",)
+        return any(re.match(r"^\s*3(?:\s*[-–—:]|\s*$)", str(label)) for label in labels)
+
+    @staticmethod
+    def _has_afl_needs_attention(mr: dict[str, Any]) -> bool:
+        labels = mr.get("labels", ())
+        if isinstance(labels, str):
+            labels = (labels,)
         is_stage_zero = any(
             re.match(r"^\s*0(?:\s*[-–—:]|\s*$)", str(label)) for label in labels
         )
-        has_clean_sonar = (
-            mr.get("sonar_issue_count") is not None
-            and int(mr["sonar_issue_count"]) == 0
-            and not mr.get("sonar_error")
-        )
+        try:
+            has_no_sonar_issues = mr.get("sonar_issue_count") is not None and int(mr["sonar_issue_count"]) == 0
+        except (TypeError, ValueError):
+            has_no_sonar_issues = False
         has_current_successful_pipeline = (
             str(mr.get("pipeline_status", "")).lower() == "success"
             and mr.get("pipeline_current") is True
             and not mr.get("pipeline_error")
         )
-        if is_stage_zero and has_clean_sonar and has_current_successful_pipeline:
+        return bool(
+            is_stage_zero
+            and has_no_sonar_issues
+            and not mr.get("sonar_error")
+            and has_current_successful_pipeline
+        )
+
+    @staticmethod
+    def _afl_row_tags(mr: dict[str, Any], *tags: str) -> tuple[str, ...]:
+        """Compose AFL row tags, prioritizing stage 3 and ready stage-0 MRs."""
+        if MrGuardWindow._has_afl_stage_three(mr):
+            # Treeview tags can compete for row background colors (for example,
+            # linked-pair or doubtful-link). Make the stage-3 error color
+            # unambiguous instead of combining it with another row color.
+            return ("afl-stage-error",)
+        if MrGuardWindow._has_afl_needs_attention(mr):
             # This MR is technically clear but still sits at stage 0; make the
             # required human review visible above the status/health tag colors.
             return ("afl-needs-attention",)
         return tuple(dict.fromkeys(tag for tag in tags if tag))
+
+    def _update_afl_sound_alerts(self) -> None:
+        current: dict[str, set[str]] = {}
+        new_stage3: list[str] = []
+        new_attention: list[str] = []
+        for row_id, mr in self.afl_data.items():
+            conditions: set[str] = set()
+            if self._has_afl_stage_three(mr):
+                conditions.add("stage3")
+            if self._has_afl_needs_attention(mr):
+                conditions.add("needs_attention")
+            if not conditions:
+                continue
+            current[row_id] = conditions
+            previous = self.afl_alert_conditions.get(row_id, set())
+            if "stage3" in conditions - previous:
+                new_stage3.append(row_id)
+            if "needs_attention" in conditions - previous:
+                new_attention.append(row_id)
+
+        self.afl_alert_conditions = current
+        if new_stage3 and self.notify_afl_stage3_var.get():
+            LOGGER.info("AFL stage-3 sound alert for %s new MR(s)", len(new_stage3))
+            self._play_afl_sound("error")
+        if new_attention and self.notify_afl_needs_attention_var.get():
+            LOGGER.info("AFL stage-0 attention sound alert for %s new MR(s)", len(new_attention))
+            self._play_afl_sound("attention")
+
+    def _play_afl_sound(self, alert_type: str) -> None:
+        try:
+            if winsound is not None:
+                sound = winsound.MB_ICONHAND if alert_type == "error" else winsound.MB_ICONEXCLAMATION
+                winsound.MessageBeep(sound)
+            else:
+                self.root.bell()
+        except (RuntimeError, tk.TclError):
+            LOGGER.exception("Could not play AFL %s sound alert", alert_type)
 
     def _set_afl_status_icon(self, row_id: str, icon: str) -> None:
         if not self.afl_results.exists(row_id):

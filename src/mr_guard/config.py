@@ -58,6 +58,8 @@ class ServiceConfig:
     linked_gitlab: LinkedGitLabConfig | None = None
     checks_enabled: dict[str, bool] | None = None
     tracker: TrackerConfig | None = None
+    notify_afl_stage3: bool = True
+    notify_afl_needs_attention: bool = True
 
 
 def load_config(path: Path) -> ServiceConfig:
@@ -145,6 +147,8 @@ def load_config(path: Path) -> ServiceConfig:
         linked_gitlab=linked_gitlab,
         checks_enabled={str(key): bool(value) for key, value in raw.get("checks", {}).items()},
         tracker=tracker,
+        notify_afl_stage3=bool(raw.get("notifications", {}).get("afl_stage3", True)),
+        notify_afl_needs_attention=bool(raw.get("notifications", {}).get("afl_needs_attention", True)),
     )
 
 

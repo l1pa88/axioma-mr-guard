@@ -51,6 +51,12 @@ rebase = false
 squash = false
 tracker = false
 
+# Звуковые оповещения в GUI при появлении соответствующего условия в таблице AFL.
+# Повторный сигнал не подаётся, пока условие для данного MR остаётся истинным.
+[notifications]
+afl_stage3 = true
+afl_needs_attention = true
+
 # Yandex Tracker API. OAuth access token хранится в переменной окружения.
 # Для API также обязателен ID организации и тип её заголовка.
 [tracker]
