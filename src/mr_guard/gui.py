@@ -471,17 +471,17 @@ class MrGuardWindow:
         self.notify_afl_needs_attention_var = tk.BooleanVar(value=self.notify_afl_needs_attention_initial)
         ttk.Checkbutton(
             notifications,
-            text="Статус 3 · ошибка",
+            text="В MR AFL обнаружен статус 3 (аудит не пройден)",
             variable=self.notify_afl_stage3_var,
         ).pack(side="left", padx=(0, 24))
         ttk.Checkbutton(
             notifications,
-            text="Статус 0 · требуется внимание (Sonar 0, pipeline успешен и текущий)",
+            text="MR AFL на статусе 0 готов к переводу в статус 1",
             variable=self.notify_afl_needs_attention_var,
         ).pack(side="left")
         ttk.Label(
             notifications,
-            text="Сигнал подаётся один раз при появлении условия; настройки сохраняются кнопкой «Сохранить настройки».",
+            text="Для статуса 0: Sonar без открытых замечаний и успешный pipeline текущего коммита. Сигнал — один раз при наступлении события.",
             style="Muted.TLabel",
         ).pack(anchor="w", pady=(5, 0))
 
