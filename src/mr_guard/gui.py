@@ -1214,13 +1214,13 @@ class MrGuardWindow:
             messagebox.showerror("Yandex Tracker", str(payload.get("error", "Не удалось получить задачи.")), parent=self.root)
         elif name == "tracker_fields_result":
             messagebox.showinfo(
-                "Передача MR в АФЛ",
+                "Обновление меток MR и данных ЯТ",
                 "\n".join(payload.get("messages", ())) or "Нет задач для обновления.",
                 parent=self.root,
             )
         elif name == "tracker_fields_error":
             messagebox.showerror(
-                "Передача MR в АФЛ",
+                "Обновление меток MR и данных ЯТ",
                 str(payload.get("error", "Не удалось обновить поля задач.")),
                 parent=self.root,
             )
@@ -2012,8 +2012,8 @@ class MrGuardWindow:
                 command=lambda selected=row_id: self._open_tracker_tasks(selected),
             )
             menu.add_command(
-                label="Передать в АФЛ: обновить ЯТ и заменить метки на статус 7",
-                command=lambda selected=row_id: self._prepare_mr_for_afl_transfer(selected),
+                label="Обновить метки MR и связанные данные ЯТ (статус 7)",
+                command=lambda selected=row_id: self._update_mr_and_tracker_metadata(selected),
             )
             menu.add_separator()
             menu.add_command(
@@ -2065,7 +2065,7 @@ class MrGuardWindow:
 
         threading.Thread(target=resolve, daemon=True, name="mr-guard-tracker-open").start()
 
-    def _prepare_mr_for_afl_transfer(self, row_id: str) -> None:
+    def _update_mr_and_tracker_metadata(self, row_id: str) -> None:
         config = self.active_config
         mr = self.axioma_data.get(row_id)
         if not config or not config.tracker:
