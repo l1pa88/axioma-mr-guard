@@ -331,6 +331,42 @@ class GitLabClient:
             })
         return results
 
+    def enrich_completed_mr_references(self, merge_requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Load AFLT references from bounded merged-MR commit lists.
+
+        GitLab retains MR metadata and commits after the source branch is deleted.
+        The branch/title often only contains a KAZ key, while the originating
+        AFLT task is recorded in a commit title, so inspect commits only for the
+        already bounded candidates selected for background matching.
+        """
+        project = urllib.parse.quote(self.config.project_id, safe="")
+        for mr in merge_requests:
+            text = " ".join(
+                str(mr.get(field, ""))
+                for field in ("source_branch", "title", "description")
+            )
+            iid = int(mr["iid"])
+            path = f"/projects/{project}/merge_requests/{iid}/commits"
+            url = f"{self.api_root}{path}?per_page=100"
+            try:
+                while url:
+                    response = self._request("GET", url)
+                    if not isinstance(response.data, list):
+                        raise GitLabApiError(f"Unexpected response while listing commits for merged MR !{iid}")
+                    text += " " + " ".join(
+                        str(commit.get(field, ""))
+                        for commit in response.data
+                        for field in ("title", "message")
+                    )
+                    next_page = response.headers.get("X-Next-Page", "").strip()
+                    url = f"{self.api_root}{path}?per_page=100&page={urllib.parse.quote(next_page)}" if next_page else ""
+            except GitLabApiError as error:
+                LOGGER.warning("Could not load commits for merged MR !%s: %s", iid, error)
+            mr["references"] = tuple(
+                sorted({f"AFLT-{value}" for value in re.findall(r"AFLT-(\d+)", text, re.IGNORECASE)})
+            )
+        return merge_requests
+
     def target_release_for_merged_mr(self, iid: int, release_pattern: str) -> int:
         """Find the release tag immediately after an MR commit in the dev history.
 

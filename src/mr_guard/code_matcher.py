@@ -153,36 +153,106 @@ def find_code_matches(
         except ValueError:
             return float("inf")
 
-    # Search all displayed MRs that still lack a relation; leave established links alone.
+    # Search all displayed MRs that still lack an open-MR relation. An AFLT key
+    # found in a merged AFL MR's commits is authoritative and takes precedence
+    # over code similarity (including when multiple Axioma MRs share that task).
     axioma_candidates = sorted(
         (mr for mr in axioma_mrs if not mr.get("linked_ids")), key=date_priority
     )
     open_candidates = [mr for mr in afl_mrs if not str(mr.get("row_id", "")).startswith("afl-completed-")][:10]
     completed_candidates = [mr for mr in afl_mrs if str(mr.get("row_id", "")).startswith("afl-completed-")][:30]
     afl_candidates = open_candidates + completed_candidates
+
+    def parse_moment(raw: str) -> datetime | None:
+        try:
+            moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+
+    reference_matches: list[dict[str, Any]] = []
+    unresolved_axioma: list[dict[str, Any]] = []
+    authoritative_afl_ids: set[str] = set()
+    for axioma in axioma_candidates:
+        key = str(axioma["row_id"])
+        refs = {
+            f"AFLT-{value}"
+            for value in re.findall(
+                r"AFLT-(\d+)",
+                f"{axioma.get('source_branch', '')} {axioma.get('title', '')}",
+                re.IGNORECASE,
+            )
+        }
+        exact = [
+            afl for afl in completed_candidates
+            if refs.intersection(str(value) for value in afl.get("references", ()))
+        ]
+        if exact:
+            authoritative_afl_ids.update(str(afl["row_id"]) for afl in exact)
+            # If duplicate completed AFL MRs carry the same task key, select the
+            # one closest in time to this Axioma MR. Duplicate Axioma MRs for the
+            # same task remain linked to that same authoritative AFL MR.
+            axioma_time = parse_moment(str(axioma.get("updated_at", "")))
+
+            def distance(afl: dict[str, Any]) -> float:
+                afl_time = parse_moment(str(afl.get("merged_at") or afl.get("updated_at", "")))
+                if not axioma_time or not afl_time:
+                    return float("inf")
+                return abs((afl_time - axioma_time).total_seconds())
+
+            selected = min(
+                exact,
+                key=distance,
+            )
+            afl_id = str(selected["row_id"])
+            reference_matches.append({
+                "axioma_id": key,
+                "afl_id": afl_id,
+                "match_type": "reference",
+                "score": None,
+                "common_files": 0,
+                "exact_files": 0,
+                "axioma_sha": str(axioma.get("sha", "")),
+                "afl_sha": str(selected.get("sha", "")),
+            })
+        else:
+            unresolved_axioma.append(axioma)
+
+    # Do not let a code-only guess attach another Axioma MR to an AFL MR that
+    # already has an authoritative AFLT relation.
+    code_afl_candidates = [
+        afl for afl in afl_candidates if str(afl["row_id"]) not in authoritative_afl_ids
+    ]
     afl_changes: dict[str, tuple[dict[str, str], ...]] = {}
     afl_fingerprints: dict[str, str] = {}
-    for afl in afl_candidates:
+    for afl in code_afl_candidates:
         key = str(afl["row_id"])
         afl_changes[key], afl_fingerprints[key] = _get_changes("afl", afl, afl_client, cache)
 
-    for axioma in axioma_candidates:
+    for axioma in unresolved_axioma:
         akey = str(axioma["row_id"])
         axioma_changes, axioma_fingerprint = _get_changes("axioma", axioma, axioma_client, cache)
-        best: tuple[float, int, int, dict[str, Any]] | None = None
-        for afl in afl_candidates:
+        best_strong: tuple[float, int, int, dict[str, Any]] | None = None
+        best_doubtful: tuple[float, int, int, dict[str, Any]] | None = None
+        for afl in code_afl_candidates:
             fkey = str(afl["row_id"])
             score, common_files, exact_files = _compare(axioma_changes, afl_changes[fkey])
-            if common_files < 1 or exact_files < 1 or score < 0.65:
+            if common_files < 1:
                 continue
             candidate = (score, common_files, exact_files, afl)
-            if best is None or candidate[:3] > best[:3]:
-                best = candidate
+            if exact_files >= 1 and score >= 0.65:
+                if best_strong is None or candidate[:3] > best_strong[:3]:
+                    best_strong = candidate
+            elif score >= 0.50:
+                if best_doubtful is None or candidate[:3] > best_doubtful[:3]:
+                    best_doubtful = candidate
+        best = best_strong or best_doubtful
         if best:
             score, common_files, exact_files, afl = best
             matches.append({
                 "axioma_id": akey,
                 "afl_id": str(afl["row_id"]),
+                "match_type": "code" if best_strong else "doubtful_code",
                 "score": score,
                 "common_files": common_files,
                 "exact_files": exact_files,
@@ -191,7 +261,7 @@ def find_code_matches(
                 "axioma_sha": str(axioma.get("sha", "")),
                 "afl_sha": str(afl.get("sha", "")),
             })
-    return matches
+    return reference_matches + matches
 
 
 def limit_completed_candidates(

@@ -1130,17 +1130,21 @@ class MrGuardWindow:
                 if self.axioma_number_links.get(axioma_id):
                     continue
                 self.code_match_info[axioma_id] = match
-                LOGGER.info(
-                    "Accepted code relation %s ↔ %s (%.0f%%, %s common file(s))",
-                    axioma_id, afl_id, match.get("score", 0) * 100, match.get("common_files", 0),
-                )
+                if match.get("match_type") == "reference":
+                    LOGGER.info("Accepted authoritative AFLT relation %s ↔ %s", axioma_id, afl_id)
+                else:
+                    LOGGER.info(
+                        "Accepted %s code candidate %s ↔ %s (%.0f%%, %s common file(s))",
+                        "doubtful" if match.get("match_type") == "doubtful_code" else "code",
+                        axioma_id, afl_id, match.get("score", 0) * 100, match.get("common_files", 0),
+                    )
                 if afl_id in self.afl_data:
                     if afl_id not in self.axioma_links.get(axioma_id, ()):
                         self.axioma_links[axioma_id] = (*self.axioma_links.get(axioma_id, ()), afl_id)
                         self.afl_links[afl_id] = (*self.afl_links.get(afl_id, ()), axioma_id)
                     self.link_similarity[(axioma_id, afl_id)] = {
                         **match,
-                        "passed": True,
+                        "passed": match.get("match_type") != "doubtful_code",
                         "axioma_sha": match.get("axioma_sha", ""),
                         "afl_sha": match.get("afl_sha", ""),
                     }
@@ -1550,6 +1554,9 @@ class MrGuardWindow:
     def _refresh_link_similarity_indicators(self) -> None:
         doubtful_axioma: set[str] = set()
         doubtful_afl: set[str] = set()
+        for axioma_id, match in self.code_match_info.items():
+            if match.get("match_type") == "doubtful_code":
+                doubtful_axioma.add(axioma_id)
         for (axioma_id, afl_id), evaluation in self.link_similarity.items():
             if (evaluation.get("passed") is False
                     and afl_id not in self.axioma_number_links.get(axioma_id, ())
@@ -1569,6 +1576,9 @@ class MrGuardWindow:
             if mr.get("requires_manual_rebase"):
                 tags.append("manual-rebase")
             if self.axioma_links.get(row_id):
+                tags.append("linked-pair")
+            completed_match = self.code_match_info.get(row_id, {})
+            if completed_match.get("completed_mr") and completed_match.get("match_type") == "reference":
                 tags.append("linked-pair")
             if row_id in doubtful_axioma:
                 tags.append("doubtful-link")
@@ -1743,6 +1753,7 @@ class MrGuardWindow:
             )
             completed_all = afl_client.list_recent_completed_linked_mrs(linked_config.label, limit=100)
             completed = limit_completed_candidates(axioma_mrs, completed_all, days=45, limit=30)
+            completed = afl_client.enrich_completed_mr_references(completed)
             LOGGER.info(
                 "Code matching started: %s Axioma candidate(s), %s open AFL candidate(s), %s recent merged candidate(s)",
                 sum(not mr.get("linked_ids") for mr in axioma_mrs), len(afl_mrs), len(completed),
@@ -1841,7 +1852,8 @@ class MrGuardWindow:
             matched_by_code = not bool(self.axioma_number_links.get(row_id))
             if matched_by_code:
                 match = self.code_match_info[row_id]
-                prefix = (f"Предполагаемая связь по коду · {match['common_files']} общих файлов, "
+                prefix_label = "Сомнительная связь по коду" if match.get("match_type") == "doubtful_code" else "Предполагаемая связь по коду"
+                prefix = (f"{prefix_label} · {match['common_files']} общих файлов, "
                           f"{match['exact_files']} точных · {match['score']:.0%}")
             else:
                 prefix = "Связи по AFLT"
@@ -1851,7 +1863,10 @@ class MrGuardWindow:
                     status = "сходство проверяется"
                 elif evaluation.get("passed") is None:
                     status = "оценка недоступна"
-                elif evaluation.get("passed") or not self.axioma_number_links.get(row_id):
+                elif evaluation.get("passed") or (
+                    not self.axioma_number_links.get(row_id)
+                    and self.code_match_info.get(row_id, {}).get("match_type") != "doubtful_code"
+                ):
                     status = f"код {evaluation['score']:.0%}"
                 else:
                     status = (
@@ -1872,11 +1887,22 @@ class MrGuardWindow:
             match = self.code_match_info[row_id]
             completed = match["completed_mr"]
             self.relation_url = completed["web_url"]
+            if match.get("match_type") == "reference":
+                text = f"Связано по AFLT  |  !{completed['iid']} · {completed['title']}"
+                foreground = "#2457a7"
+            elif match.get("match_type") == "doubtful_code":
+                text = (f"? Сомнительная связь по коду · {match['common_files']} общих файлов, "
+                        f"{match['exact_files']} точных · {match['score']:.0%}  |  "
+                        f"!{completed['iid']} · {completed['title']}")
+                foreground = "#8a6424"
+            else:
+                text = (f"Предполагаемая связь по коду · {match['common_files']} общих файлов, "
+                        f"{match['exact_files']} точных · {match['score']:.0%}  |  "
+                        f"!{completed['iid']} · {completed['title']}")
+                foreground = "#2457a7"
             self.relation_text.configure(
-                text=(f"Предполагаемая связь по коду · {match['common_files']} общих файлов, "
-                      f"{match['exact_files']} точных · {match['score']:.0%}  |  "
-                      f"!{completed['iid']} · {completed['title']}"),
-                foreground="#2457a7",
+                text=text,
+                foreground=foreground,
                 font=("Segoe UI", 9, "underline"),
             )
         elif self.afl_data:
