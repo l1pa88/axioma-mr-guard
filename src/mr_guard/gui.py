@@ -1214,13 +1214,13 @@ class MrGuardWindow:
             messagebox.showerror("Yandex Tracker", str(payload.get("error", "Не удалось получить задачи.")), parent=self.root)
         elif name == "tracker_fields_result":
             messagebox.showinfo(
-                "Yandex Tracker · АТП и релиз",
+                "Передача MR в АФЛ",
                 "\n".join(payload.get("messages", ())) or "Нет задач для обновления.",
                 parent=self.root,
             )
         elif name == "tracker_fields_error":
             messagebox.showerror(
-                "Yandex Tracker · АТП и релиз",
+                "Передача MR в АФЛ",
                 str(payload.get("error", "Не удалось обновить поля задач.")),
                 parent=self.root,
             )
@@ -2012,8 +2012,8 @@ class MrGuardWindow:
                 command=lambda selected=row_id: self._open_tracker_tasks(selected),
             )
             menu.add_command(
-                label="Установить АТП и релиз в YT",
-                command=lambda selected=row_id: self._set_tracker_atp_release(selected),
+                label="Передать в АФЛ: обновить ЯТ и заменить метки на статус 7",
+                command=lambda selected=row_id: self._prepare_mr_for_afl_transfer(selected),
             )
             menu.add_separator()
             menu.add_command(
@@ -2065,7 +2065,7 @@ class MrGuardWindow:
 
         threading.Thread(target=resolve, daemon=True, name="mr-guard-tracker-open").start()
 
-    def _set_tracker_atp_release(self, row_id: str) -> None:
+    def _prepare_mr_for_afl_transfer(self, row_id: str) -> None:
         config = self.active_config
         mr = self.axioma_data.get(row_id)
         if not config or not config.tracker:
@@ -2141,6 +2141,17 @@ class MrGuardWindow:
 
         def update() -> None:
             try:
+                source_project = next(
+                    project for project in config.projects
+                    if project.project_id == str(mr.get("project_id", ""))
+                )
+                axioma_client = GitLabClient(
+                    source_project,
+                    get_project_token(source_project),
+                    timeout_seconds=8,
+                    max_attempts=1,
+                )
+                transfer_label = axioma_client.find_status_label(7)
                 release_number: int | None = None
                 if afl_is_merged:
                     afl_client = GitLabClient(
@@ -2153,9 +2164,23 @@ class MrGuardWindow:
                 messages = apply_manual_tracker_fields(
                     config.tracker, task_keys, atp, afl_is_merged, target_status, release_number
                 )
+                try:
+                    applied_labels = axioma_client.replace_merge_request_labels(
+                        int(mr["iid"]), (transfer_label,)
+                    )
+                except Exception as error:
+                    self.events.put((
+                        "tracker_fields_error",
+                        {"error": (
+                            "Задачи ЯТ уже обновлены, но не удалось заменить метки выбранного MR "
+                            f"Аксиомы на статус 7: {error}"
+                        )},
+                    ))
+                    return
                 note = (
                     f"Ветка АФЛ: {linked_branch_names}\nАТП: {atp}\n"
                     f"Статус ЯТ: {target_status}.\n"
+                    f"Метки MR Аксиомы заменены: {', '.join(applied_labels)}.\n"
                     + (f"Целевой релиз по Git-тегам dev: {release_number}.\n" if afl_is_merged
                        else "Релиз не менялся: связанный МР АФЛ ещё не смержен.\n")
                     + "\n".join(messages)

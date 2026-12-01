@@ -488,6 +488,45 @@ class GitLabClient:
             body["assignee_id"] = merge_request.author_id
         self._request("PUT", self._mr_url(merge_request), body)
 
+    def find_status_label(self, status: int) -> str:
+        """Find the single project label for a numbered workflow status."""
+        project = urllib.parse.quote(self.config.project_id, safe="")
+        path = f"/projects/{project}/labels"
+        params = urllib.parse.urlencode({"per_page": "100"})
+        url = f"{self.api_root}{path}?{params}"
+        labels: list[str] = []
+        pattern = re.compile(rf"^\s*{status}(?:\s*[-–—:]|\s*$)")
+        while url:
+            response = self._request("GET", url)
+            if not isinstance(response.data, list):
+                raise GitLabApiError("Unexpected response while listing project labels")
+            labels.extend(
+                str(item.get("name", ""))
+                for item in response.data
+                if isinstance(item, dict) and pattern.match(str(item.get("name", "")))
+            )
+            next_page = response.headers.get("X-Next-Page", "").strip()
+            url = f"{self.api_root}{path}?{params}&page={urllib.parse.quote(next_page)}" if next_page else ""
+        if len(labels) != 1:
+            raise GitLabApiError(
+                f"Expected one project label for status {status}, found {len(labels)}"
+            )
+        return labels[0]
+
+    def replace_merge_request_labels(self, iid: int, labels: tuple[str, ...]) -> tuple[str, ...]:
+        """Replace all labels on a merge request with the supplied exact set."""
+        project = urllib.parse.quote(self.config.project_id, safe="")
+        path = f"/projects/{project}/merge_requests/{iid}"
+        response = self._request("PUT", f"{self.api_root}{path}", {"labels": ",".join(labels)})
+        if isinstance(response.data, dict) and isinstance(response.data.get("labels"), list):
+            applied = tuple(str(value) for value in response.data["labels"])
+            if set(applied) != set(labels):
+                raise GitLabApiError(
+                    f"GitLab returned unexpected labels after update: {', '.join(applied)}"
+                )
+            return applied
+        return labels
+
     def add_note(self, merge_request: MergeRequest, note: str) -> None:
         self._request("POST", f"{self._mr_url(merge_request)}/notes", {"body": note})
 
