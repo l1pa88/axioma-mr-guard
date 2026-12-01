@@ -9,6 +9,8 @@ import urllib.request
 
 from .config import TrackerConfig
 
+_AFLT_ISSUE_KEY = re.compile(r"^AFLT-(\d+)$", re.IGNORECASE)
+
 
 class YandexTrackerClient:
     """Read Tracker issues and expose related task links through its v3 API."""
@@ -122,7 +124,13 @@ class YandexTrackerClient:
 
     def related_issue_keys(self, issue_keys: tuple[str, ...]) -> tuple[str, ...]:
         """Include branch issues and their taskBranch references, without duplicates."""
-        found = list(dict.fromkeys(key.upper() for key in issue_keys))
+        found: list[str] = []
+        for value in issue_keys:
+            match = _AFLT_ISSUE_KEY.fullmatch(str(value).strip())
+            if match:
+                key = f"AFLT-{match.group(1)}"
+                if key not in found:
+                    found.append(key)
         for key in tuple(found):
             try:
                 issue = self.get_issue(key)
@@ -132,12 +140,20 @@ class YandexTrackerClient:
             candidates: list[str] = []
             if isinstance(task_branch, dict):
                 candidates.extend(str(task_branch.get(item, "")) for item in ("key", "display", "self", "url"))
+            elif isinstance(task_branch, list):
+                for item in task_branch:
+                    if isinstance(item, dict):
+                        candidates.extend(
+                            str(item.get(field, ""))
+                            for field in ("key", "display", "self", "url")
+                        )
+                    elif item:
+                        candidates.append(str(item))
             elif task_branch:
                 candidates.append(str(task_branch))
             for candidate in candidates:
-                match = re.search(r"\b([A-Z][A-Z0-9]+-\d+)\b", candidate, re.IGNORECASE)
-                if match:
-                    referenced_key = match.group(1).upper()
+                for match in re.finditer(r"\b(AFLT-\d+)\b", candidate, re.IGNORECASE):
+                    referenced_key = f"AFLT-{match.group(1).split('-', 1)[1]}"
                     if referenced_key not in found:
                         found.append(referenced_key)
         return tuple(found)

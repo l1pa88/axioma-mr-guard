@@ -1203,9 +1203,17 @@ class MrGuardWindow:
         elif name == "check_error":
             LOGGER.error("Could not run MR checks: %s", payload.get("error", ""))
         elif name == "tracker_tasks_ready":
-            keys = tuple(payload.get("keys", ()))
+            keys = tuple(dict.fromkeys(
+                f"AFLT-{match.group(1)}"
+                for value in payload.get("keys", ())
+                if (match := re.fullmatch(r"\s*AFLT-(\d+)\s*", str(value), re.IGNORECASE))
+            ))
             if not keys:
-                messagebox.showinfo("Yandex Tracker", "В ветке, заголовке и задаче ветки не найдено ключей задач.", parent=self.root)
+                messagebox.showinfo(
+                    "Yandex Tracker",
+                    "Не найдены ключи задач AFLT-<номер> для открытия карточек.",
+                    parent=self.root,
+                )
             else:
                 for key in keys:
                     webbrowser.open_new_tab(f"https://tracker.yandex.ru/{key}")
