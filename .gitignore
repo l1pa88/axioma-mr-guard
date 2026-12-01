@@ -1,0 +1,25 @@
+# Local configuration may contain internal URLs and environment-specific IDs.
+config.toml
+
+# Runtime state and logs
+data/
+*.log
+*.sqlite
+*.sqlite3
+*.db
+
+# Python bytecode and environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Local secrets
+.env
+.env.*
+!.env.example

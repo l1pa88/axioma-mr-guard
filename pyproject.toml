@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "axioma-mr-guard"
+version = "0.1.0"
+description = "Extensible polling service for Axioma GitLab merge request checks"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+axioma-mr-guard = "mr_guard.cli:main"
+axioma-mr-guard-gui = "mr_guard.gui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

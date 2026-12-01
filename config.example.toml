@@ -1,0 +1,71 @@
+[service]
+poll_interval_seconds = 120
+database_path = "./data/mr_guard.sqlite3"
+log_level = "INFO"
+
+[[gitlab_projects]]
+name = "axioma-uh"
+base_url = "https://192.168.202.254:444"
+project_id = 1
+token_env = "GITLAB_AXIOMA_API_TOKEN"
+verify_tls = true
+# Если внутренний GitLab использует корпоративный CA, укажите путь к PEM:
+# ca_bundle = "C:/certs/axioma-gitlab-ca.pem"
+
+# Только MR с этой меткой будут проверяться.
+audit_labels = ["2 - Аудит"]
+extension_label = "!Расширение"
+# Открытые MR отображаются до этого пронумерованного этапа включительно.
+display_status_limit = 6.5
+# При --apply эта метка добавляется, если заголовок не прошёл проверку.
+failure_label = "3- Аудит не пройден"
+
+# Формат взят из действующих веток и MR Аксиомы.
+title_pattern = "^feature/AFLT-[0-9]+_.+$"
+title_error_message = "Ожидается feature/AFLT-<номер>_<краткое_описание>, например feature/AFLT-6419_Общий_интерфейс"
+
+# Секреты сюда не записывать. Используйте token_env выше.
+
+# Необязательный контур для поиска парного МР по ссылкам AFLT в заметках.
+[linked_gitlab]
+name = "customer-kaz"
+source_project_id = "1"
+base_url = "http://afl-gitlab.afl.lan"
+project_id = "3"
+token_env = "GITLAB_TOKEN"
+verify_tls = true
+label = "ФН КАЗ"
+
+# Необязательные проверки MR. Включённые правила запускаются автоматически
+# для открытых MR с меткой выше; отдельный MR можно проверить через контекстное меню.
+[checks]
+mr_title = false
+branch_name = false
+milestone = false
+pipeline = false
+tested_after_change = false
+sonar_gate = false
+sonar_issues = false
+discussions = false
+rebase = false
+squash = false
+tracker = false
+
+# Yandex Tracker API. OAuth access token хранится в переменной окружения.
+# Для API также обязателен ID организации и тип её заголовка.
+[tracker]
+token_env = "YANDEX_TRACKER_TOKEN"
+organization_id = ""
+organization_header = "X-Org-ID"
+# Необязательно: ID поля Tracker, которое должно быть заполнено, например hex--branch_task.
+branch_task_field = "taskBranch"
+expected_status = "Код-ревью"
+atp_field_id = "66fa68cc2cb88d0a1c87c931--atp"
+release_field_id = "releaseVersion"
+# Regex применяется к именам Git-тегов АФЛ; capture group 1 содержит номер релиза.
+# Целевой релиз определяется по ближайшим тегам относительно MR-коммита в истории dev.
+release_label_pattern = "(?:^|\\D)(\\d{3})$"
+# Автоматизация выключена по умолчанию. АТП берется из связанной AFL-ветки feature/kaz-<номер>.
+auto_set_atp = false
+# Релиз обновляется только после merge связанного MR в AFL.
+auto_set_release = false
