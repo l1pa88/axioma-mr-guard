@@ -4,8 +4,11 @@ import argparse
 import json
 import logging
 from logging.handlers import RotatingFileHandler
-import queue
+import os
 import re
+import queue
+import shutil
+import subprocess
 import threading
 import time
 import tkinter as tk
@@ -82,6 +85,24 @@ class MrGuardWindow:
         self.check_initial_values: dict[str, bool] = {key: False for key, _label in CHECK_OPTIONS}
         self.check_statuses: dict[tuple[str, str], tuple[str, tuple[dict[str, str], ...]]] = {}
         self.check_thread: threading.Thread | None = None
+        self.review_thread: threading.Thread | None = None
+        self.review_cancel = threading.Event()
+        self.review_dialog: tk.Toplevel | None = None
+        self.review_status: ttk.Label | None = None
+        self.review_timer_label: ttk.Label | None = None
+        self.review_started_at: float | None = None
+        self.review_timer_after: str | None = None
+        self.review_log: tk.Text | None = None
+        self.review_report: tk.Text | None = None
+        self.review_annotation_upload_button: ttk.Button | None = None
+        self.review_annotation_status: ttk.Label | None = None
+        self.review_annotations_path: str = ""
+        self.review_progress: ttk.Progressbar | None = None
+        self.review_stop_button: ttk.Button | None = None
+        self.review_summary: ttk.Label | None = None
+        self.review_result_summary: ttk.Label | None = None
+        self.review_tabs: ttk.Notebook | None = None
+        self.review_report_tab: ttk.Frame | None = None
         self.afl_alert_conditions: dict[str, set[str]] = {}
 
         self._configure_window()
@@ -1202,6 +1223,14 @@ class MrGuardWindow:
                 self._set_axioma_status_icon(row_id, icon)
         elif name == "check_error":
             LOGGER.error("Could not run MR checks: %s", payload.get("error", ""))
+        elif name == "review_log":
+            self._append_review_log(str(payload.get("line", "")))
+        elif name == "review_finished":
+            self._finish_full_review(payload)
+        elif name == "annotation_publish_log":
+            self._append_review_log(str(payload.get("line", "")))
+        elif name == "annotation_publish_finished":
+            self._finish_annotation_publish(payload)
         elif name == "tracker_tasks_ready":
             keys = tuple(dict.fromkeys(
                 f"AFLT-{match.group(1)}"
@@ -1687,6 +1716,802 @@ class MrGuardWindow:
         lines = [f"{icon} {item['name']}: {item['message']}" for item in results]
         messagebox.showinfo(f"Проверки MR !{mr.get('iid', '')}", "\n".join(lines), parent=self.root)
 
+    def _start_full_review(self, row_id: str) -> None:
+        mr = self.axioma_data.get(row_id)
+        if not mr:
+            return
+        if self.review_thread and self.review_thread.is_alive():
+            messagebox.showinfo("Ревью MR", "Ревью уже выполняется.", parent=self.root)
+            return
+        merge_request_url = self.result_urls.get(row_id, "")
+        if not merge_request_url:
+            messagebox.showerror("Ревью MR", "Не удалось получить ссылку на выбранный MR.", parent=self.root)
+            return
+        script_value = os.environ.get("AXIOMA_MR_REVIEW_SCRIPT", "").strip()
+        script_path = Path(script_value) if script_value else Path.home() / "Scripts" / "review-mr-axioma.ps1"
+        if not script_path.is_file():
+            messagebox.showerror(
+                "Ревью MR",
+                f"Не найден скрипт раннера:\n{script_path}\n\n"
+                "Путь можно задать переменной AXIOMA_MR_REVIEW_SCRIPT.",
+                parent=self.root,
+            )
+            return
+        powershell = self._find_powershell7()
+        if not powershell:
+            messagebox.showerror(
+                "Ревью MR",
+                "Не найден PowerShell 7 (pwsh). Установите PowerShell 7 или задайте путь "
+                "в AXIOMA_MR_POWERSHELL.",
+                parent=self.root,
+            )
+            return
+        bsl_jar = self._find_bsl_language_server_jar()
+        if not bsl_jar:
+            messagebox.showerror(
+                "Ревью MR",
+                "Не найден BSL Language Server JAR. Укажите файл переменной "
+                "AXIOMA_MR_BSL_JAR.",
+                parent=self.root,
+            )
+            return
+        if not messagebox.askyesno(
+            "Подтвердите запуск ревью",
+            "Раннер выполнит BSL LS и проверку EDT. Для EDT он при чистой рабочей копии "
+            "переключится на axioma-dev, затем на базу и исходный коммит MR, выполнит "
+            "обновление/сборку и вернёт текущую ветку. Проверьте, что EDT свободна от отладки; "
+            "при незакоммиченных изменениях раннер остановится.\n\n"
+            "Запустить ревью?",
+            parent=self.root,
+        ):
+            return
+
+        self.review_cancel = threading.Event()
+        dialog = tk.Toplevel(self.root)
+        self.review_dialog = dialog
+        dialog.title(f"Ревью MR !{mr.get('iid', '')}")
+        dialog.geometry("900x650")
+        dialog.minsize(700, 480)
+        dialog.transient(self.root)
+
+        body = ttk.Frame(dialog, padding=12)
+        body.pack(fill="both", expand=True)
+        review_header = ttk.Frame(body)
+        review_header.pack(fill="x", pady=(0, 8))
+        self.review_summary = ttk.Label(
+            review_header,
+            text=f"MR !{mr.get('iid', '')}: {mr.get('title', '')}",
+            wraplength=680,
+            justify="left",
+        )
+        self.review_summary.pack(side="left", anchor="w", fill="x", expand=True)
+        self.review_started_at = time.monotonic()
+        self.review_timer_label = ttk.Label(
+            review_header,
+            text="Время: 00:00",
+            font=("Segoe UI", 10, "bold"),
+            foreground="#245eaa",
+            anchor="e",
+        )
+        self.review_timer_label.pack(side="right", padx=(10, 0))
+        self.review_status = ttk.Label(body, text="Запуск локального раннера…", style="Muted.TLabel")
+        self.review_status.pack(anchor="w", fill="x", pady=(0, 6))
+        self.review_progress = ttk.Progressbar(body, mode="indeterminate")
+        self.review_progress.pack(fill="x", pady=(0, 10))
+        self.review_progress.start(12)
+
+        tabs = ttk.Notebook(body)
+        tabs.pack(fill="both", expand=True)
+        log_tab = ttk.Frame(tabs, padding=6)
+        report_tab = ttk.Frame(tabs, padding=6)
+        tabs.add(log_tab, text="Ход ревью")
+        tabs.add(report_tab, text="Сводный отчет")
+        self.review_tabs = tabs
+        self.review_report_tab = report_tab
+        self.review_result_summary = ttk.Label(
+            report_tab,
+            text="Краткий итог появится после завершения проверок.",
+            justify="left",
+            anchor="w",
+            wraplength=840,
+        )
+        self.review_result_summary.pack(fill="x", padx=8, pady=(8, 2))
+        annotation_actions = ttk.Frame(report_tab)
+        annotation_actions.pack(fill="x", padx=8, pady=(4, 2))
+        self.review_annotation_upload_button = ttk.Button(
+            annotation_actions,
+            text="Опубликовать замечания в MR",
+            command=self._start_annotation_upload,
+            state="disabled",
+        )
+        self.review_annotation_upload_button.pack(side="left")
+        self.review_annotation_status = ttk.Label(
+            annotation_actions,
+            text="Будут опубликованы inline-замечания и отдельные общие комментарии к MR.",
+            style="Muted.TLabel",
+        )
+        self.review_annotation_status.pack(side="left", padx=(10, 0), fill="x", expand=True)
+        self.review_log = tk.Text(log_tab, wrap="word", state="disabled", font=("Consolas", 9))
+        log_scroll = ttk.Scrollbar(log_tab, orient="vertical", command=self.review_log.yview)
+        self.review_log.configure(yscrollcommand=log_scroll.set)
+        self.review_log.pack(side="left", fill="both", expand=True)
+        log_scroll.pack(side="right", fill="y")
+        self.review_report = tk.Text(report_tab, wrap="word", state="disabled", font=("Segoe UI", 9))
+        report_scroll = ttk.Scrollbar(report_tab, orient="vertical", command=self.review_report.yview)
+        self.review_report.configure(yscrollcommand=report_scroll.set)
+        self.review_report.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(4, 8))
+        report_scroll.pack(side="right", fill="y")
+
+        footer = ttk.Frame(body)
+        footer.pack(fill="x", pady=(10, 0))
+        self.review_stop_button = ttk.Button(
+            footer,
+            text="Остановить",
+            command=self._cancel_full_review,
+        )
+        self.review_stop_button.pack(side="right")
+
+        dialog.protocol("WM_DELETE_WINDOW", self._close_review_dialog)
+        self.review_thread = threading.Thread(
+            target=self._full_review_worker,
+            args=(str(script_path), powershell, merge_request_url, bsl_jar),
+            daemon=True,
+            name="axioma-mr-review-runner",
+        )
+        self.review_thread.start()
+        self._update_review_timer()
+
+    @staticmethod
+    def _find_powershell7() -> str | None:
+        override = os.environ.get("AXIOMA_MR_POWERSHELL", "").strip()
+        candidates = [Path(override)] if override else []
+        candidates.extend((
+            Path(shutil.which("pwsh") or ""),
+            Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "PowerShell" / "7" / "pwsh.exe",
+            Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local")))
+            / "Programs" / "PowerShell" / "7" / "pwsh.exe",
+            Path.home() / ".cache" / "codex-runtimes" / "codex-primary-runtime"
+            / "dependencies" / "native" / "powershell" / "pwsh.exe",
+        ))
+        runtime_root = Path.home() / ".cache" / "codex-runtimes"
+        if runtime_root.is_dir():
+            candidates.extend(sorted(runtime_root.glob("*/dependencies/native/powershell/pwsh.exe")))
+        return next((str(path) for path in candidates if str(path) and path.is_file()), None)
+
+    @staticmethod
+    def _find_bsl_language_server_jar() -> str | None:
+        override = os.environ.get("AXIOMA_MR_BSL_JAR", "").strip()
+        candidates = [Path(override)] if override else []
+        roaming = Path(os.environ.get("APPDATA", str(Path.home() / "AppData/Roaming")))
+        extension_root = (
+            roaming / "Code" / "User" / "globalStorage" / "1c-syntax.language-1c-bsl"
+            / "bsl-language-server"
+        )
+        candidates.append(
+            extension_root / "v1.1.0-rc.9" / "bsl-language-server" / "app"
+            / "bsl-language-server-1.1.0-rc.9-exec.jar"
+        )
+        if extension_root.is_dir():
+            candidates.extend(sorted(
+                extension_root.glob("*/bsl-language-server/app/*-exec.jar"),
+                key=lambda path: path.stat().st_mtime,
+                reverse=True,
+            ))
+        return next((str(path) for path in candidates if path.is_file()), None)
+
+    def _append_review_log(self, line: str) -> None:
+        if self.review_log is None:
+            return
+        try:
+            if not self.review_log.winfo_exists():
+                return
+            self.review_log.configure(state="normal")
+            self._insert_ansi_text(line.rstrip() + "\n")
+            self.review_log.see("end")
+            self.review_log.configure(state="disabled")
+            if self.review_status is not None and line.strip():
+                self.review_status.configure(text=line.strip()[:300])
+        except tk.TclError:
+            return
+
+    def _insert_ansi_text(self, text: str) -> None:
+        """Render ANSI SGR colors as Tk text tags instead of showing escape bytes."""
+        if self.review_log is None:
+            return
+        palette = {
+            30: "#333333", 31: "#c62828", 32: "#287d32", 33: "#8a6500",
+            34: "#245eaa", 35: "#8750a1", 36: "#087f8c", 37: "#555555",
+            90: "#777777", 91: "#e53935", 92: "#2e8b3c", 93: "#a07800",
+            94: "#3478c8", 95: "#a05ab5", 96: "#1399a8", 97: "#222222",
+        }
+        state = getattr(self, "_review_ansi_state", {"fg": None, "bold": False})
+        cursor = 0
+        sgr = re.compile(r"\x1b\[([0-9;]*)m")
+        for match in sgr.finditer(text):
+            if match.start() > cursor:
+                self._insert_ansi_segment(text[cursor:match.start()], state)
+            codes = [int(value) if value else 0 for value in match.group(1).split(";")]
+            for code in codes:
+                if code == 0:
+                    state = {"fg": None, "bold": False}
+                elif code == 1:
+                    state["bold"] = True
+                elif code in (22,):
+                    state["bold"] = False
+                elif code == 39:
+                    state["fg"] = None
+                elif code in palette:
+                    state["fg"] = palette[code]
+            cursor = match.end()
+        if cursor < len(text):
+            self._insert_ansi_segment(text[cursor:], state)
+        self._review_ansi_state = state
+
+    def _insert_ansi_segment(self, text: str, state: dict[str, object]) -> None:
+        if not text or self.review_log is None:
+            return
+        # Drop unsupported terminal control sequences while keeping their text.
+        text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+        tags: tuple[str, ...] = ()
+        foreground = state.get("fg")
+        if foreground:
+            tag = f"review-fg-{str(foreground).lstrip('#')}"
+            self.review_log.tag_configure(tag, foreground=foreground)
+            tags += (tag,)
+        if state.get("bold"):
+            self.review_log.tag_configure("review-bold", font=("Consolas", 9, "bold"))
+            tags += ("review-bold",)
+        self.review_log.insert("end", text, tags)
+
+    def _full_review_worker(
+        self, script_path: str, powershell: str, merge_request_url: str, bsl_jar: str
+    ) -> None:
+        process: subprocess.Popen[str] | None = None
+        output_lines: list[str] = []
+        try:
+            arguments = [
+                powershell,
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script_path,
+                merge_request_url,
+                "-SkipCertificateValidation",
+                "-ConfirmEdtReview",
+                "-BslJarPath",
+                bsl_jar,
+            ]
+            creationflags = 0
+            if os.name == "nt":
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            process = subprocess.Popen(
+                arguments,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                creationflags=creationflags,
+            )
+            lines: queue.Queue[str | None] = queue.Queue()
+
+            def read_output() -> None:
+                assert process is not None and process.stdout is not None
+                try:
+                    for line in process.stdout:
+                        lines.put(line.rstrip("\r\n"))
+                finally:
+                    lines.put(None)
+
+            reader = threading.Thread(target=read_output, daemon=True, name="axioma-mr-review-output")
+            reader.start()
+            output_closed = False
+            while process.poll() is None or not output_closed:
+                if self.review_cancel.is_set() and process.poll() is None:
+                    try:
+                        subprocess.run(
+                            ["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=5,
+                            check=False,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+                    except (OSError, subprocess.TimeoutExpired):
+                        process.kill()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                try:
+                    line = lines.get(timeout=0.25)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    output_closed = True
+                else:
+                    output_lines.append(line)
+                    self.events.put(("review_log", {"line": line}))
+            reader.join(timeout=1)
+            return_code = process.wait()
+            report_path = next(
+                (match.group(1).strip() for line in reversed(output_lines)
+                 if (match := re.search(r"^Local report:\s*(.+)$", line))),
+                "",
+            )
+            annotations_path = next(
+                (match.group(1).strip() for line in reversed(output_lines)
+                 if (match := re.search(r"^Annotation export:\s*(.+)$", line))),
+                "",
+            )
+            report_text = ""
+            if return_code == 0 and report_path:
+                try:
+                    report_text = Path(report_path).read_text(encoding="utf-8-sig")
+                except OSError as error:
+                    output_lines.append(f"Не удалось прочитать отчет {report_path}: {error}")
+            self.events.put(("review_finished", {
+                "return_code": return_code,
+                "cancelled": self.review_cancel.is_set(),
+                "report_path": report_path,
+                "annotations_path": annotations_path,
+                "report": report_text,
+                "summary": self._review_summary_from_output(output_lines),
+            }))
+        except Exception as error:
+            if process and process.poll() is None:
+                process.kill()
+            self.events.put(("review_finished", {
+                "return_code": -1,
+                "cancelled": self.review_cancel.is_set(),
+                "error": str(error),
+                "report_path": "",
+                "annotations_path": "",
+                "report": "",
+                "summary": (),
+            }))
+
+    @staticmethod
+    def _review_summary_from_output(lines: list[str]) -> tuple[str, ...]:
+        prefixes = (
+            "Changed BSL files analyzed:",
+            "Diagnostics on added lines:",
+            "Diagnostics intersecting diff hunks:",
+            "New EDT findings:",
+            "WARNING: EDT review was not completed",
+            "Local report:",
+            "Annotation export:",
+        )
+        plain_lines = (
+            re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line).strip()
+            for line in lines
+        )
+        return tuple(line for line in plain_lines if line.startswith(prefixes))
+
+    @staticmethod
+    def _review_brief_summary(
+        lines: list[str], return_code: int, error: str = ""
+    ) -> tuple[str, str]:
+        if return_code != 0:
+            detail = error or f"Код завершения: {return_code}"
+            return (f"Ревью завершилось с ошибкой. {detail}", "#b3261e")
+
+        def metric(prefix: str) -> int | None:
+            for line in lines:
+                match = re.match(rf"^{re.escape(prefix)}\s*(\d+)\s*$", line.strip())
+                if match:
+                    return int(match.group(1))
+            return None
+
+        bsl_files = metric("Changed BSL files analyzed:")
+        bsl_new = metric("Diagnostics on added lines:")
+        bsl_context = metric("Diagnostics intersecting diff hunks:")
+        edt_new = metric("New EDT findings:")
+        edt_warning = next(
+            (line.partition(":")[2].strip() for line in lines
+             if "EDT review was not completed" in line),
+            "",
+        )
+        if edt_warning:
+            headline, color = "Проверка завершена частично: EDT-проверка пропущена.", "#9a6700"
+        elif bsl_new == 0 and edt_new == 0:
+            headline, color = "Новых замечаний по проверенным правилам не найдено.", "#287d32"
+        elif bsl_new is not None or edt_new is not None:
+            headline, color = "Есть новые замечания — проверьте подробный отчет.", "#b3261e"
+        else:
+            headline, color = "Ревью завершено; краткие метрики в выводе раннера не найдены.", "#555555"
+
+        details = []
+        if bsl_files is not None:
+            details.append(f"BSL LS: файлов проверено — {bsl_files}; новых диагностик на добавленных строках — {bsl_new if bsl_new is not None else 'нет данных'}.")
+            if bsl_context is not None:
+                details.append(f"Диагностик в контексте diff — {bsl_context} (могут быть существующими).")
+        if edt_new is not None:
+            details.append(f"EDT: новых замечаний — {edt_new}.")
+        if edt_warning:
+            details.append(f"Причина: {edt_warning}")
+        return (headline + ("\n" + "\n".join(details) if details else ""), color)
+
+    def _finish_full_review(self, payload: dict[str, Any]) -> None:
+        self._update_review_timer(schedule=False)
+        if payload.get("cancelled"):
+            status = "Ревью остановлено пользователем."
+        elif payload.get("return_code") == 0:
+            status = "Ревью завершено успешно."
+        else:
+            detail = payload.get("error") or f"Код завершения: {payload.get('return_code')}"
+            status = f"Ревью завершилось с ошибкой. {detail}"
+        if self.review_status is not None:
+            try:
+                self.review_status.configure(text=status)
+            except tk.TclError:
+                pass
+        if self.review_progress is not None:
+            try:
+                self.review_progress.stop()
+                self.review_progress.configure(mode="determinate", maximum=1, value=1 if payload.get("return_code") == 0 else 0)
+            except tk.TclError:
+                pass
+        if self.review_stop_button is not None:
+            try:
+                self.review_stop_button.configure(state="disabled", text="Закрыть", command=self._close_review_dialog)
+            except tk.TclError:
+                pass
+        summary = payload.get("summary", ())
+        if summary:
+            self._append_review_log("\nИтог:\n" + "\n".join(summary))
+        brief_summary, summary_color = self._review_brief_summary(
+            list(payload.get("summary", ())),
+            int(payload.get("return_code", -1)),
+            str(payload.get("error", "")),
+        )
+        if self.review_result_summary is not None:
+            try:
+                self.review_result_summary.configure(text=brief_summary, foreground=summary_color)
+            except tk.TclError:
+                pass
+        report = str(payload.get("report", ""))
+        if report and self.review_report is not None:
+            try:
+                self.review_report.configure(state="normal")
+                self.review_report.insert("1.0", report)
+                self.review_report.configure(state="disabled")
+            except tk.TclError:
+                pass
+        if self.review_tabs is not None and self.review_report_tab is not None:
+            try:
+                self.review_tabs.select(self.review_report_tab)
+            except tk.TclError:
+                pass
+        report_path = str(payload.get("report_path", ""))
+        if report_path:
+            self._append_review_log(f"Полный отчет сохранен: {report_path}")
+        self.review_annotations_path = str(payload.get("annotations_path", ""))
+        self._refresh_annotation_publish_action(
+            allow=payload.get("return_code") == 0 and not payload.get("cancelled")
+        )
+
+    @staticmethod
+    def _read_review_annotations(
+        path: str,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, str]:
+        if not path:
+            return [], [], 0, "Файл экспорта замечаний не найден."
+        try:
+            export = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError) as error:
+            return [], [], 0, f"Не удалось прочитать экспорт замечаний: {error}"
+        if int(export.get("schemaVersion", 0)) != 1:
+            return [], [], 0, "Неизвестный формат экспорта замечаний."
+        url = str(export.get("mergeRequest", {}).get("url", ""))
+        if "192.168.202.254" not in url or export.get("project") != "aflt/kazna/aflt.uh":
+            return [], [], 0, "Экспорт не относится к MR Аксиомы."
+        inline_notes: list[dict[str, Any]] = []
+        general_notes: list[dict[str, Any]] = []
+        blocked_count = 0
+        seen: set[tuple[str, str, int, str]] = set()
+        all_notes = list(export.get("diffNotes", [])) + list(export.get("mrNotes", []))
+        for note in all_notes:
+            if note.get("uploadEligible") is False:
+                blocked_count += 1
+                continue
+            key = (
+                str(note.get("rule", "")), str(note.get("file", "")),
+                int(note.get("line") or 0), str(note.get("body", "")),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            position = note.get("position") or {}
+            required = ("position_type", "base_sha", "start_sha", "head_sha", "old_path", "new_path")
+            has_position = (
+                note.get("type") == "diff_note"
+                and all(position.get(key) for key in required)
+                and (position.get("new_line") or position.get("old_line"))
+            )
+            if has_position:
+                inline_notes.append(note)
+            elif note.get("type") == "mr_note":
+                general_notes.append(note)
+        return inline_notes, general_notes, blocked_count, ""
+
+    def _refresh_annotation_publish_action(self, allow: bool) -> None:
+        if self.review_annotation_upload_button is None or self.review_annotation_status is None:
+            return
+        inline_notes, general_notes, blocked_count, error = self._read_review_annotations(self.review_annotations_path)
+        if not allow:
+            self.review_annotation_upload_button.configure(state="disabled")
+            self.review_annotation_status.configure(text="Публикация доступна только после успешного ревью.")
+        elif error:
+            self.review_annotation_upload_button.configure(state="disabled")
+            self.review_annotation_status.configure(text=error)
+        elif blocked_count:
+            self.review_annotation_upload_button.configure(state="disabled")
+            self.review_annotation_status.configure(
+                text=f"Есть {blocked_count} замечаний, заблокированных сверкой правил; пересоздайте отчет."
+            )
+        elif inline_notes or general_notes:
+            self.review_annotation_upload_button.configure(state="normal")
+            self.review_annotation_status.configure(
+                text=f"К публикации: {len(inline_notes)} inline и {len(general_notes)} общих замечаний."
+            )
+        else:
+            self.review_annotation_upload_button.configure(state="disabled")
+            self.review_annotation_status.configure(text="В отчете нет замечаний для публикации.")
+
+    def _start_annotation_upload(self) -> None:
+        if self.review_thread and self.review_thread.is_alive():
+            return
+        inline_notes, general_notes, blocked_count, error = self._read_review_annotations(self.review_annotations_path)
+        if error or (not inline_notes and not general_notes) or blocked_count:
+            if blocked_count and not error:
+                error = f"{blocked_count} замечаний заблокированы из-за расхождения параметров правил. Перезапустите ревью после сверки настроек."
+            messagebox.showinfo(
+                "Замечания MR",
+                error or "В отчете нет замечаний для публикации.",
+                parent=self.review_dialog,
+            )
+            return
+        script_value = os.environ.get("AXIOMA_MR_ANNOTATION_UPLOAD_SCRIPT", "").strip()
+        script_path = Path(script_value) if script_value else Path.home() / "Scripts" / "upload-mr-annotations.ps1"
+        if not script_path.is_file():
+            messagebox.showerror(
+                "Публикация замечаний",
+                f"Не найден скрипт публикации:\n{script_path}\n\n"
+                "Можно задать путь в AXIOMA_MR_ANNOTATION_UPLOAD_SCRIPT.",
+                parent=self.review_dialog,
+            )
+            return
+        powershell = self._find_powershell7()
+        if not powershell:
+            messagebox.showerror("Публикация замечаний", "Не найден PowerShell 7 (pwsh).", parent=self.review_dialog)
+            return
+
+        preview = []
+        notes = [("inline", note) for note in inline_notes] + [("общий", note) for note in general_notes]
+        for label in ("inline", "общий"):
+            group = [(kind, note) for kind, note in notes if kind == label]
+            if not group:
+                continue
+            preview.append(f"{label.capitalize()} замечания:")
+            for index, (_kind, note) in enumerate(group[:5], start=1):
+                if label == "inline":
+                    position = note["position"]
+                    line = position.get("new_line", position.get("old_line"))
+                else:
+                    line = note.get("line")
+                location = f"{note.get('file', '')}:{line}" if note.get("file") and line else "МР целиком"
+                preview.append(f"{index}. [{note.get('severity', 'INFO')}] {note.get('rule', '')} — {location}")
+                first_body_line = next((part.strip() for part in str(note.get("body", "")).splitlines() if part.strip()), "")
+                if first_body_line:
+                    preview.append(f"   {first_body_line}")
+            if len(group) > 5:
+                preview.append(f"…и ещё {len(group) - 5}.")
+        export = json.loads(Path(self.review_annotations_path).read_text(encoding="utf-8-sig"))
+        mr_match = re.search(r"/merge_requests/(\d+)", str(export["mergeRequest"]["url"]))
+        mr_number = mr_match.group(1) if mr_match else "?"
+        if not messagebox.askyesno(
+            "Опубликовать замечания в MR",
+            f"Будут созданы {len(inline_notes)} inline и {len(general_notes)} общих обсуждений в MR !{mr_number}.\n"
+            "Общие замечания будут отдельными Markdown-комментариями с правилом, объектом, файлом и строкой.\n"
+            "Повторно опубликованные замечания загрузчик пропустит.\n\n"
+            + "\n".join(preview)
+            + "\n\nОпубликовать?",
+            parent=self.review_dialog,
+        ):
+            return
+
+        self.review_cancel.clear()
+        if self.review_annotation_upload_button is not None:
+            self.review_annotation_upload_button.configure(state="disabled")
+        if self.review_annotation_status is not None:
+            self.review_annotation_status.configure(text="Публикую inline и общие замечания в GitLab…")
+        if self.review_status is not None:
+            self.review_status.configure(text="Публикация замечаний в GitLab…")
+        if self.review_progress is not None:
+            self.review_progress.stop()
+            self.review_progress.configure(mode="indeterminate")
+            self.review_progress.start(12)
+        if self.review_stop_button is not None:
+            self.review_stop_button.configure(state="normal", text="Отменить публикацию", command=self._cancel_full_review)
+        self.review_thread = threading.Thread(
+            target=self._annotation_upload_worker,
+            args=(str(script_path), powershell, self.review_annotations_path),
+            daemon=True,
+            name="axioma-mr-annotation-uploader",
+        )
+        self.review_thread.start()
+
+    def _annotation_upload_worker(self, script_path: str, powershell: str, annotations_path: str) -> None:
+        process: subprocess.Popen[str] | None = None
+        output_lines: list[str] = []
+        try:
+            arguments = [
+                powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script_path,
+                annotations_path, "-Apply", "-ConfirmUpload",
+            ]
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            process = subprocess.Popen(
+                arguments,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                creationflags=creationflags,
+            )
+            lines: queue.Queue[str | None] = queue.Queue()
+
+            def read_output() -> None:
+                assert process is not None and process.stdout is not None
+                try:
+                    for line in process.stdout:
+                        lines.put(line.rstrip("\r\n"))
+                finally:
+                    lines.put(None)
+
+            reader = threading.Thread(target=read_output, daemon=True, name="axioma-mr-annotation-output")
+            reader.start()
+            output_closed = False
+            while process.poll() is None or not output_closed:
+                if self.review_cancel.is_set() and process.poll() is None:
+                    try:
+                        subprocess.run(
+                            ["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            timeout=5, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+                    except (OSError, subprocess.TimeoutExpired):
+                        process.kill()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                try:
+                    line = lines.get(timeout=0.25)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    output_closed = True
+                else:
+                    output_lines.append(line)
+                    self.events.put(("annotation_publish_log", {"line": line}))
+            reader.join(timeout=1)
+            return_code = process.wait()
+            self.events.put(("annotation_publish_finished", {
+                "return_code": return_code,
+                "cancelled": self.review_cancel.is_set(),
+                "lines": output_lines,
+            }))
+        except Exception as error:
+            if process and process.poll() is None:
+                process.kill()
+            self.events.put(("annotation_publish_finished", {
+                "return_code": -1, "cancelled": self.review_cancel.is_set(),
+                "error": str(error), "lines": output_lines,
+            }))
+
+    def _finish_annotation_publish(self, payload: dict[str, Any]) -> None:
+        return_code = int(payload.get("return_code", -1))
+        cancelled = bool(payload.get("cancelled"))
+        lines = list(payload.get("lines", ()))
+        created = sum("Created GitLab discussion" in line for line in lines)
+        created_inline = sum("Created inline diff discussion" in line for line in lines)
+        created_general = sum("Created general MR discussion" in line for line in lines)
+        skipped = sum("Skipped duplicate annotation" in line for line in lines)
+        if cancelled:
+            status = "Публикация остановлена."
+        elif return_code == 0:
+            if created_inline or created_general:
+                status = f"Опубликовано: {created_inline} inline и {created_general} общих обсуждений; повторов пропущено: {skipped}."
+            else:
+                status = f"Опубликовано обсуждений: {created}; повторов пропущено: {skipped}."
+        else:
+            error_detail = str(payload.get("error") or "").strip()
+            if not error_detail:
+                useful_lines = [
+                    line for line in lines
+                    if re.search(r"(?i)(ошиб|error|exception|failed|denied|unauthori[sz]ed|forbidden|HTTP \d{3}|не удалось|не найден|обязателен)", line)
+                ]
+                error_detail = "\n".join(useful_lines[-12:] or lines[-12:]).strip()
+            status = f"Не удалось опубликовать замечания (код {return_code})."
+            if error_detail:
+                messagebox.showerror(
+                    "Ошибка публикации замечаний",
+                    f"{status}\n\n{error_detail[-3500:]}",
+                    parent=self.review_dialog,
+                )
+        if self.review_status is not None:
+            self.review_status.configure(text=status)
+        if self.review_progress is not None:
+            self.review_progress.stop()
+            self.review_progress.configure(mode="determinate", maximum=1, value=1 if return_code == 0 else 0)
+        if self.review_stop_button is not None:
+            self.review_stop_button.configure(state="disabled", text="Закрыть", command=self._close_review_dialog)
+        if self.review_annotation_status is not None:
+            self.review_annotation_status.configure(text=status)
+        if (return_code != 0 or cancelled) and self.review_annotation_upload_button is not None:
+            self.review_annotation_upload_button.configure(state="normal")
+
+    def _cancel_full_review(self) -> None:
+        self.review_cancel.set()
+        if self.review_status is not None:
+            self.review_status.configure(text="Останавливаю текущую операцию…")
+        if self.review_stop_button is not None:
+            self.review_stop_button.configure(state="disabled")
+
+    def _update_review_timer(self, schedule: bool = True) -> None:
+        if self.review_started_at is None or self.review_timer_label is None:
+            return
+        elapsed = max(0, int(time.monotonic() - self.review_started_at))
+        hours, remainder = divmod(elapsed, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        value = f"{hours:02d}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes:02d}:{seconds:02d}"
+        try:
+            self.review_timer_label.configure(text=f"Время ревью: {value}")
+            if schedule and self.review_thread and self.review_thread.is_alive():
+                self.review_timer_after = self.root.after(1000, self._update_review_timer)
+            else:
+                self.review_timer_after = None
+        except tk.TclError:
+            self.review_timer_after = None
+
+    def _close_review_dialog(self) -> None:
+        if self.review_timer_after is not None:
+            try:
+                self.root.after_cancel(self.review_timer_after)
+            except tk.TclError:
+                pass
+            self.review_timer_after = None
+        if self.review_thread and self.review_thread.is_alive():
+            self._cancel_full_review()
+        if self.review_dialog is not None:
+            try:
+                self.review_dialog.destroy()
+            except tk.TclError:
+                pass
+        self.review_dialog = None
+        self.review_status = None
+        self.review_timer_label = None
+        self.review_started_at = None
+        self.review_log = None
+        self.review_report = None
+        self.review_progress = None
+        self.review_stop_button = None
+        self.review_summary = None
+        self.review_result_summary = None
+        self.review_tabs = None
+        self.review_report_tab = None
+        self.review_annotation_upload_button = None
+        self.review_annotation_status = None
+        self.review_annotations_path = ""
+
 
     @staticmethod
     def _aflt_references(*values: str) -> set[str]:
@@ -2016,6 +2841,10 @@ class MrGuardWindow:
         afl_mr = self.afl_data.get(row_id)
         if axioma_mr:
             menu.add_command(
+                label="Запустить ревью",
+                command=lambda selected=row_id: self._start_full_review(selected),
+            )
+            menu.add_command(
                 label="Открыть все задачи в Yandex Tracker",
                 command=lambda selected=row_id: self._open_tracker_tasks(selected),
             )
@@ -2238,9 +3067,20 @@ class MrGuardWindow:
             self._set_status("РАБОТАЕТ", "#167148")
 
     def _request_close(self) -> None:
-        if self.worker and self.worker.is_alive():
-            if not messagebox.askyesno("Остановить сервис?", "Сервис ещё работает. Остановить и закрыть окно?", parent=self.root):
+        review_running = bool(self.review_thread and self.review_thread.is_alive())
+        service_running = bool(self.worker and self.worker.is_alive())
+        if review_running or service_running:
+            activities = []
+            if service_running:
+                activities.append("сервис опроса MR")
+            if review_running:
+                activities.append("локальное ревью MR")
+            prompt = f"Выполняется: {', '.join(activities)}. Остановить и закрыть окно?"
+            if not messagebox.askyesno("Остановить работу?", prompt, parent=self.root):
                 return
+        if review_running:
+            self.review_cancel.set()
+        if service_running:
             self.close_requested = True
             # urllib may stay in an in-flight socket read until its timeout.
             # Allow cooperative cancellation briefly, then let the daemon worker

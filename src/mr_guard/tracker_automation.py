@@ -114,9 +114,15 @@ def apply_manual_tracker_fields(
         issue_messages: list[str] = []
         try:
             changed = client.set_issue_fields(issue_key, desired)
+            field_values = {
+                config.atp_field_id: f"АТП = {atp}",
+            }
+            if afl_is_merged and release_number is not None:
+                field_values[config.release_field_id] = f"Релиз = {release_number}"
+            updated_values = [field_values[field] for field in changed if field in field_values]
             issue_messages.append(
-                f"{issue_key}: обновлено {', '.join(changed)}" if changed
-                else f"{issue_key}: значения уже актуальны"
+                f"{issue_key}: обновлено {', '.join(updated_values)}" if updated_values
+                else f"{issue_key}: значения АТП/релиза уже актуальны"
             )
         except Exception as error:
             failures.append(f"{issue_key}, поля: {error}")
