@@ -1249,15 +1249,46 @@ class MrGuardWindow:
                 self.progress_detail.configure(text=f"Открыты задачи Tracker: {', '.join(keys)}")
         elif name == "tracker_tasks_error":
             messagebox.showerror("Yandex Tracker", str(payload.get("error", "Не удалось получить задачи.")), parent=self.root)
+        elif name == "tracker_status_manual":
+            keys = tuple(dict.fromkeys(
+                f"AFLT-{match.group(1)}"
+                for value in payload.get("keys", ())
+                if (match := re.fullmatch(r"\s*AFLT-(\d+)\s*", str(value), re.IGNORECASE))
+            ))
+            opened: list[str] = []
+            not_opened: list[str] = []
+            for key in keys:
+                try:
+                    if webbrowser.open_new_tab(f"https://tracker.yandex.ru/{key}"):
+                        opened.append(key)
+                    else:
+                        not_opened.append(key)
+                except Exception:
+                    not_opened.append(key)
+            if keys:
+                target = str(payload.get("target_status", "целевой статус"))
+                details = []
+                if opened:
+                    details.append("Карточки открыты в браузере для ручного изменения:\n" + "\n".join(opened))
+                if not_opened:
+                    details.append("Не удалось автоматически открыть:\n" + "\n".join(
+                        f"https://tracker.yandex.ru/{key}" for key in not_opened
+                    ))
+                messagebox.showwarning(
+                    "Yandex Tracker: требуется ручная смена статуса",
+                    f"Не удалось автоматически перевести {len(keys)} задач в статус «{target}». "
+                    + "\n\n".join(details),
+                    parent=self.root,
+                )
         elif name == "tracker_fields_result":
             messagebox.showinfo(
-                "Обновление меток MR и данных ЯТ",
+                "Обновление MR",
                 "\n".join(payload.get("messages", ())) or "Нет задач для обновления.",
                 parent=self.root,
             )
         elif name == "tracker_fields_error":
             messagebox.showerror(
-                "Обновление меток MR и данных ЯТ",
+                "Обновление MR",
                 str(payload.get("error", "Не удалось обновить поля задач.")),
                 parent=self.root,
             )
@@ -2841,18 +2872,18 @@ class MrGuardWindow:
         afl_mr = self.afl_data.get(row_id)
         if axioma_mr:
             menu.add_command(
-                label="Запустить ревью",
-                command=lambda selected=row_id: self._start_full_review(selected),
-            )
-            menu.add_command(
                 label="Открыть все задачи в Yandex Tracker",
                 command=lambda selected=row_id: self._open_tracker_tasks(selected),
             )
             menu.add_command(
-                label="Обновить метки MR и связанные данные ЯТ (статус 7)",
+                label="Обновить метки MR (статус 7)",
                 command=lambda selected=row_id: self._update_mr_and_tracker_metadata(selected),
             )
             menu.add_separator()
+            menu.add_command(
+                label="Запустить ревью",
+                command=lambda selected=row_id: self._start_full_review(selected),
+            )
             menu.add_command(
                 label="Проверить этот MR",
                 command=lambda selected=row_id: self._start_check_job([selected]),
@@ -2905,17 +2936,63 @@ class MrGuardWindow:
     def _update_mr_and_tracker_metadata(self, row_id: str) -> None:
         config = self.active_config
         mr = self.axioma_data.get(row_id)
-        if not config or not config.tracker:
+        if not config:
+            return
+        if not mr:
+            return
+
+        source_project = next(
+            (project for project in config.projects if project.project_id == str(mr.get("project_id", ""))),
+            None,
+        )
+        if source_project is None:
+            messagebox.showerror("GitLab", "Не найдена конфигурация проекта выбранного MR.", parent=self.root)
+            return
+
+        current_labels = mr.get("labels", ())
+        if isinstance(current_labels, str):
+            current_labels = (current_labels,)
+        is_extension = source_project.extension_label in current_labels
+        if is_extension:
+            def update_extension_labels() -> None:
+                try:
+                    axioma_client = GitLabClient(
+                        source_project,
+                        get_project_token(source_project),
+                        timeout_seconds=8,
+                        max_attempts=1,
+                    )
+                    transfer_label = axioma_client.find_status_label(7)
+                    labels_to_apply = tuple(dict.fromkeys((transfer_label, source_project.extension_label)))
+                    applied_labels = axioma_client.replace_merge_request_labels(
+                        int(mr["iid"]), labels_to_apply
+                    )
+                    self.events.put((
+                        "tracker_fields_result",
+                        {"messages": (
+                            f"Метки MR !{mr['iid']} обновлены: {', '.join(applied_labels)}. "
+                            "Для МР с меткой расширения Yandex Tracker не изменялся.",
+                        )},
+                    ))
+                except Exception as error:
+                    self.events.put(("tracker_fields_error", {"error": str(error)}))
+
+            threading.Thread(
+                target=update_extension_labels,
+                daemon=True,
+                name="mr-guard-extension-label-update",
+            ).start()
+            return
+
+        if not config.tracker:
             messagebox.showerror(
-                "Yandex Tracker", "Сначала настройте подключение Tracker.", parent=self.root
+                "Yandex Tracker", "Для обычного MR сначала настройте подключение Tracker.", parent=self.root
             )
             return
         if not config.linked_gitlab:
             messagebox.showerror(
                 "Связь с АФЛ", "Не настроено подключение к GitLab АФЛ.", parent=self.root
             )
-            return
-        if not mr:
             return
 
         # YT tasks must come exclusively from the Axioma MR source branch.
@@ -2978,10 +3055,6 @@ class MrGuardWindow:
 
         def update() -> None:
             try:
-                source_project = next(
-                    project for project in config.projects
-                    if project.project_id == str(mr.get("project_id", ""))
-                )
                 axioma_client = GitLabClient(
                     source_project,
                     get_project_token(source_project),
@@ -2998,12 +3071,24 @@ class MrGuardWindow:
                     release_number = afl_client.target_release_for_merged_mr(
                         linked_afl_iid, config.tracker.release_label_pattern
                     )
-                messages = apply_manual_tracker_fields(
+                messages, status_failures = apply_manual_tracker_fields(
                     config.tracker, task_keys, atp, afl_is_merged, target_status, release_number
                 )
+                if status_failures:
+                    self.events.put((
+                        "tracker_status_manual",
+                        {"keys": status_failures, "target_status": target_status},
+                    ))
                 try:
+                    current_labels = mr.get("labels", ())
+                    if isinstance(current_labels, str):
+                        current_labels = (current_labels,)
+                    labels_to_apply = [transfer_label]
+                    extension_label = source_project.extension_label
+                    if extension_label in current_labels and extension_label != transfer_label:
+                        labels_to_apply.append(extension_label)
                     applied_labels = axioma_client.replace_merge_request_labels(
-                        int(mr["iid"]), (transfer_label,)
+                        int(mr["iid"]), tuple(labels_to_apply)
                     )
                 except Exception as error:
                     self.events.put((

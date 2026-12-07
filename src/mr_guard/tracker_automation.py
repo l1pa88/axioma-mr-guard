@@ -94,7 +94,7 @@ def apply_manual_tracker_fields(
     afl_is_merged: bool,
     target_status: str,
     release_number: int | None,
-) -> tuple[str, ...]:
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Manually set ATP/status and the release selected from AFL dev Git tags."""
     if not atp:
         raise ValueError("Не удалось определить АТП из связанной ветки АФЛ")
@@ -110,6 +110,7 @@ def apply_manual_tracker_fields(
         raise RuntimeError("Не найдены связанные задачи в Yandex Tracker")
     summaries: list[str] = []
     failures: list[str] = []
+    status_failures: list[str] = []
     for issue_key in related_keys:
         issue_messages: list[str] = []
         try:
@@ -134,7 +135,8 @@ def apply_manual_tracker_fields(
             )
         except Exception as error:
             failures.append(f"{issue_key}, статус: {error}")
+            status_failures.append(issue_key)
         summaries.extend(issue_messages)
     if failures:
         summaries.extend(f"Ошибка: {failure}" for failure in failures)
-    return tuple(summaries)
+    return tuple(summaries), tuple(dict.fromkeys(status_failures))
