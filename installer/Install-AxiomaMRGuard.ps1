@@ -2,7 +2,8 @@
     [switch]$SkipNetworkCheck,
     [switch]$SkipEdtProbe,
     [switch]$NoLaunch,
-    [string]$TestRoot
+    [string]$TestRoot,
+    [switch]$ExerciseWizard
 )
 
 $ErrorActionPreference = 'Stop'
@@ -146,7 +147,7 @@ if ($testInstall) {
     Write-Host 'Токены хранятся во внешних пользовательских переменных Windows, runtime приложения — локально рядом с программой.' -ForegroundColor DarkGray
 }
 
-if ($testInstall) {
+if ($testInstall -and -not $ExerciseWizard) {
     $axiomaUrl = if ($env:AXIOMA_MR_AXIOMA_GITLAB_URL) { $env:AXIOMA_MR_AXIOMA_GITLAB_URL } else { 'https://gitlab.example.invalid' }
     $axiomaProjectId = if ($env:AXIOMA_MR_AXIOMA_PROJECT_ID) { $env:AXIOMA_MR_AXIOMA_PROJECT_ID } else { '1' }
     $aflUrl = if ($env:AXIOMA_MR_AFL_GITLAB_URL) { $env:AXIOMA_MR_AFL_GITLAB_URL } else { '' }
@@ -176,7 +177,7 @@ $aflEndpoint = if ($aflUrl) { Get-EndpointParts $aflUrl 'AXIOMA_MR_AFL_GITLAB_UR
 
 Write-Step 1 'Проверка сетевой доступности'
 $disableInternalTlsValidation = $false
-if (-not $testInstall -and -not $SkipNetworkCheck) {
+if ((-not $testInstall -or $ExerciseWizard) -and -not $SkipNetworkCheck) {
     $endpoints = @(@{ Name = 'GitLab Аксиомы'; Host = $axiomaEndpoint.Host; Port = $axiomaEndpoint.Port },
         @{ Name = 'Yandex Tracker API'; Host = 'api.tracker.yandex.net'; Port = 443 })
     if ($aflUrl) {
@@ -190,14 +191,14 @@ if (-not $testInstall -and -not $SkipNetworkCheck) {
     }
     Write-Host 'Проверка выполняется по TCP; отсутствие ответа на ping не считается ошибкой.' -ForegroundColor DarkGray
 }
-if (-not $testInstall) {
+if (-not $testInstall -or $ExerciseWizard) {
     Write-Host 'Если GitLab использует внутренний сертификат, предпочтительно установить доверенный CA.' -ForegroundColor Yellow
     $tlsAnswer = Read-Host 'Если CA нет, временно отключить проверку сертификата GitLab Аксиомы? Только для доверенной сети/VPN [y/N]'
     $disableInternalTlsValidation = $tlsAnswer.Trim().ToLowerInvariant() -in @('y', 'yes', 'д', 'да')
 }
 
 Write-Step 2 'Токены и доступы'
-if ($testInstall) {
+if ($testInstall -and -not $ExerciseWizard) {
     $axiomaToken = $env:GITLAB_AXIOMA_API_TOKEN
     $aflToken = $env:GITLAB_TOKEN
     $sonarToken = $env:SONARQUBE_API_TOKEN
@@ -234,7 +235,7 @@ if ($testInstall) {
 [Environment]::SetEnvironmentVariable('AXIOMA_MR_TRACKER_ATP_FIELD_ID', $trackerAtpFieldId, 'Process')
 
 Write-Step 3 'Настройка локального ревью-раннера'
-if ($testInstall) {
+if ($testInstall -and -not $ExerciseWizard) {
     $projectRoot = $env:AXIOMA_MR_PROJECT_ROOT
     $edtProjectName = if ($env:AXIOMA_EDT_PROJECT_NAME) { $env:AXIOMA_EDT_PROJECT_NAME } else { 'example-project' }
     $edtEndpoint = if ($env:AXIOMA_EDT_MCP_ENDPOINT) { $env:AXIOMA_EDT_MCP_ENDPOINT } else { 'http://127.0.0.1:6868/mcp' }
@@ -250,7 +251,18 @@ if ($testInstall) {
     $projectRoot = [string]$projectRootChoice.Value
     if (-not [string]::IsNullOrWhiteSpace($projectRoot)) {
         $projectRoot = [IO.Path]::GetFullPath($projectRoot.Trim('"'))
-        if (-not (Test-Path -LiteralPath (Join-Path $projectRoot '.git'))) {
+        $gitMetadata = $projectRoot
+        $isGitCheckout = $false
+        while ($gitMetadata) {
+            if (Test-Path -LiteralPath (Join-Path $gitMetadata '.git')) {
+                $isGitCheckout = $true
+                break
+            }
+            $parent = Split-Path -Parent $gitMetadata
+            if (-not $parent -or $parent -eq $gitMetadata) { break }
+            $gitMetadata = $parent
+        }
+        if (-not (Test-Path -LiteralPath $projectRoot -PathType Container) -or -not $isGitCheckout) {
             Write-Host 'Папка не выглядит как Git checkout. EDT-ревью будет установлено, но не настроено.' -ForegroundColor Yellow
             $projectRoot = ''
         }

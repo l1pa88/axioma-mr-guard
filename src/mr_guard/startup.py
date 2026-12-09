@@ -116,7 +116,7 @@ class StartupEnvironment(QObject):
         normalized = value.strip().strip('"')
         if name == "AXIOMA_MR_PROJECT_ROOT":
             project = Path(os.path.expandvars(normalized)).expanduser()
-            if not project.is_dir() or not (project / ".git").exists():
+            if not project.is_dir() or not self._is_git_checkout(project):
                 self._set_status("Путь должен указывать на локальный Git checkout, открытый в EDT.")
                 return
             normalized = str(project.resolve())
@@ -133,6 +133,28 @@ class StartupEnvironment(QObject):
             self._set_status(f"Не удалось сохранить настройку: {error}")
             return
         self.checkNow()
+
+    @staticmethod
+    def _is_git_checkout(project: Path) -> bool:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(project), "rev-parse", "--show-toplevel"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            result = None
+        if result is not None and result.returncode == 0:
+            return True
+        current = project.resolve()
+        while True:
+            if (current / ".git").exists():
+                return True
+            if current.parent == current:
+                return False
+            current = current.parent
 
     def _check_worker_safe(self) -> None:
         try:
@@ -196,7 +218,7 @@ class StartupEnvironment(QObject):
 
         project_path = os.environ.get("AXIOMA_MR_PROJECT_ROOT", "").strip()
         project = Path(os.path.expandvars(project_path)).expanduser() if project_path else self._default_project()
-        if project and project.is_dir() and (project / ".git").exists():
+        if project and project.is_dir() and self._is_git_checkout(project):
             if not project_path:
                 self._persist_default("AXIOMA_MR_PROJECT_ROOT", str(project.resolve()))
         else:
@@ -457,7 +479,7 @@ class StartupEnvironment(QObject):
             if not value:
                 continue
             path = Path(os.path.expandvars(value)).expanduser()
-            if path.is_dir() and (path / ".git").exists():
+            if path.is_dir() and StartupEnvironment._is_git_checkout(path):
                 return path
         return None
 
