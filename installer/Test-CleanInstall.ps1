@@ -144,6 +144,9 @@ try {
         $env:AXIOMA_MR_OUTPUT_ROOT = Join-Path $testRoot 'reports'
         $env:PATH = @((Join-Path $installRoot 'tools\git\cmd'), (Join-Path $installRoot 'tools\powershell'), (Split-Path -Parent ([string]$manifest.java.path)), (Join-Path $installRoot 'venv\Scripts'), $oldProcessEnvironment['PATH']) -join [IO.Path]::PathSeparator
         New-Item -ItemType Directory -Force -Path $env:AXIOMA_MR_OUTPUT_ROOT | Out-Null
+        $layoutOutput = (& $venvPython -c "from pathlib import Path; from mr_guard.qt_gui import APP_DIR; import sys; expected=Path(sys.argv[1]).resolve(); print(APP_DIR); raise SystemExit(0 if APP_DIR.resolve() == expected else 1)" $installRoot 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) { throw "Установленное приложение неверно определило корень или runner/runtime: ожидалось $installRoot, найдено $layoutOutput" }
+        $report.installed_app_root = $layoutOutput
         $smokeLog = Join-Path $testRoot 'gui-smoke.stdout.log'
         $launcherPath = Join-Path $installRoot 'AxiomaMRGuard.cmd'
         if (-not (Test-Path -LiteralPath $launcherPath -PathType Leaf)) { throw 'После установки отсутствует пользовательский launcher.' }

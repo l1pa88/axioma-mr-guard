@@ -33,7 +33,9 @@ from .tracker_automation import apply_manual_tracker_fields
 from .updater import GitUpdater
 from .yandex_tracker import YandexTrackerClient
 
-APP_DIR = Path(__file__).resolve().parents[2]
+_PACKAGE_DIR = Path(__file__).resolve().parent
+_INSTALL_ROOT = _PACKAGE_DIR.parent
+APP_DIR = _INSTALL_ROOT if (_INSTALL_ROOT / "Install-LocalRuntime.ps1").is_file() else _PACKAGE_DIR.parent.parent
 DEFAULT_CONFIG = APP_DIR / "config.toml"
 LOGGER = logging.getLogger("mr_guard.qt_gui")
 SECRET_NAMES = {"GITLAB_AXIOMA_API_TOKEN", "GITLAB_TOKEN", "SONARQUBE_API_TOKEN", "YANDEX_TRACKER_TOKEN"}
