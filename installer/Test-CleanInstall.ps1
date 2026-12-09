@@ -129,7 +129,7 @@ try {
     $processKeys = @(
         'AXIOMA_MR_GUARD_TEST_MODE', 'QT_QPA_PLATFORM', 'PYTHONPATH', 'AXIOMA_MR_GIT_PATH',
         'AXIOMA_MR_POWERSHELL', 'AXIOMA_MR_JAVA_PATH', 'AXIOMA_MR_BSL_JAR',
-        'AXIOMA_MR_REVIEW_SCRIPT', 'AXIOMA_MR_ANNOTATION_UPLOAD_SCRIPT', 'AXIOMA_MR_OUTPUT_ROOT', 'PATH'
+        'AXIOMA_MR_REVIEW_SCRIPT', 'AXIOMA_MR_ANNOTATION_UPLOAD_SCRIPT', 'AXIOMA_MR_OUTPUT_ROOT', 'AXIOMA_MR_PROJECT_ROOT', 'PATH'
     )
     try {
         $env:AXIOMA_MR_GUARD_TEST_MODE = '1'
@@ -142,11 +142,19 @@ try {
         $env:AXIOMA_MR_REVIEW_SCRIPT = Join-Path $installRoot 'runner\review-mr-axioma.ps1'
         $env:AXIOMA_MR_ANNOTATION_UPLOAD_SCRIPT = Join-Path $installRoot 'runner\upload-mr-annotations.ps1'
         $env:AXIOMA_MR_OUTPUT_ROOT = Join-Path $testRoot 'reports'
+        $env:AXIOMA_MR_PROJECT_ROOT = [Environment]::GetEnvironmentVariable('AXIOMA_MR_PROJECT_ROOT', 'User')
         $env:PATH = @((Join-Path $installRoot 'tools\git\cmd'), (Join-Path $installRoot 'tools\powershell'), (Split-Path -Parent ([string]$manifest.java.path)), (Join-Path $installRoot 'venv\Scripts'), $oldProcessEnvironment['PATH']) -join [IO.Path]::PathSeparator
         New-Item -ItemType Directory -Force -Path $env:AXIOMA_MR_OUTPUT_ROOT | Out-Null
         $layoutOutput = (& $venvPython -c "from pathlib import Path; from mr_guard.qt_gui import APP_DIR; import sys; expected=Path(sys.argv[1]).resolve(); print(APP_DIR); raise SystemExit(0 if APP_DIR.resolve() == expected else 1)" $installRoot 2>&1 | Out-String).Trim()
         if ($LASTEXITCODE -ne 0) { throw "Установленное приложение неверно определило корень или runner/runtime: ожидалось $installRoot, найдено $layoutOutput" }
         $report.installed_app_root = $layoutOutput
+        if (-not [string]::IsNullOrWhiteSpace($env:AXIOMA_MR_PROJECT_ROOT)) {
+            $runnerCheck = (& $venvPython -c "from pathlib import Path; from PySide6.QtGui import QGuiApplication; from mr_guard.qt_gui import APP_DIR, MrGuardBridge; import sys; app=QGuiApplication([]); b=MrGuardBridge(Path(sys.argv[1])); command, env=b._runner_command('https://gitlab.example.invalid/group/project/-/merge_requests/1'); assert Path(command[5]).is_file(); assert Path(env['AXIOMA_MR_BSL_JAR']).is_file(); print(command[5])" $configPath 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось подготовить команду ревью из чистой установки: $runnerCheck" }
+            $report.installed_runner_preflight = $runnerCheck
+        } else {
+            $report.installed_runner_preflight = 'skipped: AXIOMA_MR_PROJECT_ROOT is not configured for this user.'
+        }
         $smokeLog = Join-Path $testRoot 'gui-smoke.stdout.log'
         $launcherPath = Join-Path $installRoot 'AxiomaMRGuard.cmd'
         if (-not (Test-Path -LiteralPath $launcherPath -PathType Leaf)) { throw 'После установки отсутствует пользовательский launcher.' }

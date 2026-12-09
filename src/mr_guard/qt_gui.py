@@ -1340,7 +1340,8 @@ class MrGuardBridge(QObject):
             raise RuntimeError(self._diagnosis(f"Не найдена подходящая Java для BSL Language Server.{version_note}", "Установите Java 21 или новее и задайте AXIOMA_MR_JAVA_PATH на java.exe либо добавьте java в PATH."))
 
         project = os.environ.get("AXIOMA_MR_PROJECT_ROOT", "").strip()
-        if not project or not Path(project).is_dir() or not (Path(project) / ".git").exists():
+        project_path = Path(project).expanduser() if project else None
+        if not project_path or not project_path.is_dir() or not StartupEnvironment._is_git_checkout(project_path):
             raise RuntimeError(self._diagnosis(f"Не найдена локальная Git-рабочая копия проекта для EDT-ревью: {project or '(путь не задан)'}", "Укажите AXIOMA_MR_PROJECT_ROOT на Git checkout, открытый в EDT. Для обзора только BSL LS можно запустить runner вручную с -SkipEdt."))
         bsl_profile = APP_DIR / "runner" / "bsl-language-server.json"
         if not bsl_profile.is_file():
