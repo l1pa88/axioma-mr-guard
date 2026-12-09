@@ -219,7 +219,7 @@
       "TransferringParametersBetweenClientAndServer": true,
       "TryNumber": true,
       "Typo": {
-        "userWordsToIgnore": "отложенно, мультивалютность",
+        "userWordsToIgnore": "отложенно, мультивалютность, апдекс",
         "minWordLength": 4
       },
       "UnaryPlusInConcatenation": true,

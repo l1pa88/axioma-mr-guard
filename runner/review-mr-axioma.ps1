@@ -28,6 +28,71 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = [Console]::OutputEncoding
+$script:reviewWorkspace = $null
+$script:reviewOutputDir = $null
+$script:reviewOutputRoot = $null
+$script:reviewMrIid = ''
+
+function Test-ReviewCancellationRequested {
+    $cancelPath = [string]$env:AXIOMA_MR_CANCEL_FILE
+    return -not [string]::IsNullOrWhiteSpace($cancelPath) -and (Test-Path -LiteralPath $cancelPath -PathType Leaf)
+}
+
+function Stop-ReviewIfCancelled {
+    param([int]$ExitCode = 130)
+    if (-not (Test-ReviewCancellationRequested)) { return }
+    Write-Host 'Review cancellation requested; cleaning this run and restoring the original EDT branch...'
+    $tempRootFull = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if ($script:reviewWorkspace) {
+        $workspaceFull = [IO.Path]::GetFullPath($script:reviewWorkspace)
+        if ($workspaceFull.StartsWith($tempRootFull, [StringComparison]::OrdinalIgnoreCase) -and
+            (Split-Path -Leaf $workspaceFull).StartsWith('AFL-MR-Review-', [StringComparison]::OrdinalIgnoreCase)) {
+            Remove-Item -LiteralPath $workspaceFull -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if ($script:reviewOutputDir -and $script:reviewOutputRoot -and $script:reviewMrIid) {
+        $outputRootFull = [IO.Path]::GetFullPath($script:reviewOutputRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+        $outputFull = [IO.Path]::GetFullPath($script:reviewOutputDir)
+        if ($outputFull.StartsWith($outputRootFull, [StringComparison]::OrdinalIgnoreCase) -and
+            (Split-Path -Leaf $outputFull).StartsWith("MR-$($script:reviewMrIid)-", [StringComparison]::OrdinalIgnoreCase)) {
+            Remove-Item -LiteralPath $outputFull -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    exit $ExitCode
+}
+
+function Invoke-CancellableProcess {
+    param([string]$FilePath, [string[]]$Arguments, [string]$LogPath)
+    Stop-ReviewIfCancelled
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $FilePath
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in $Arguments) { $startInfo.ArgumentList.Add([string]$argument) }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    try {
+        if (-not $process.Start()) { throw "Could not start process: $FilePath" }
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        while (-not $process.WaitForExit(250)) {
+            if (Test-ReviewCancellationRequested) {
+                try { $process.Kill() } catch [InvalidOperationException] { }
+                $process.WaitForExit()
+                $cancelOutput = [string]$stdoutTask.GetAwaiter().GetResult() + [string]$stderrTask.GetAwaiter().GetResult()
+                Set-Content -LiteralPath $LogPath -Value $cancelOutput -Encoding UTF8
+                Stop-ReviewIfCancelled
+            }
+        }
+        $process.WaitForExit()
+        $output = [string]$stdoutTask.GetAwaiter().GetResult() + [string]$stderrTask.GetAwaiter().GetResult()
+        Set-Content -LiteralPath $LogPath -Value $output -Encoding UTF8
+        Stop-ReviewIfCancelled
+        return $process.ExitCode
+    }
+    finally { $process.Dispose() }
+}
 
 if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
     throw 'Set AXIOMA_MR_PROJECT_ROOT to the local Git checkout opened in EDT.'
@@ -104,8 +169,11 @@ function Invoke-GitLabGet {
 
     $maxAttempts = 3
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        Stop-ReviewIfCancelled
         try {
-            return Invoke-RestMethod -Uri $Uri -Headers $script:gitLabHeaders -Method Get -TimeoutSec 60 -SkipCertificateCheck
+            $response = Invoke-RestMethod -Uri $Uri -Headers $script:gitLabHeaders -Method Get -TimeoutSec 20 -SkipCertificateCheck
+            Stop-ReviewIfCancelled
+            return $response
         }
         catch {
             $requestError = $_
@@ -152,8 +220,10 @@ function Save-GitLabRepositoryBlob {
     $destinationDirectory = Split-Path -Parent $DestinationPath
     New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
     $blobUri = "$script:apiRoot/projects/$script:projectId/repository/blobs/$($blobEntry.id)/raw"
+    Stop-ReviewIfCancelled
     Invoke-WebRequest -Uri $blobUri -Headers $script:gitLabHeaders -Method Get `
-        -TimeoutSec 60 -OutFile $DestinationPath -SkipCertificateCheck
+        -TimeoutSec 20 -OutFile $DestinationPath -SkipCertificateCheck
+    Stop-ReviewIfCancelled
     return [IO.Path]::GetFullPath($DestinationPath)
 }
 
@@ -396,6 +466,7 @@ function Get-ReviewSuppressionReason {
     param([Parameter(Mandatory = $true)][string]$Code,
           [Parameter(Mandatory = $true)][string]$RepositoryPath,
           [Parameter(Mandatory = $true)][int]$Line,
+          [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Message,
           [Parameter(Mandatory = $true)][AllowEmptyCollection()][AllowEmptyString()][string[]]$SourceLines)
 
     $normalizedPath = $RepositoryPath.Replace('\', '/')
@@ -429,16 +500,42 @@ function Get-ReviewSuppressionReason {
         return 'CompilationDirectiveLost относится к методам управляемых форм и команд; общий модуль не требует директивы компиляции.'
     }
 
-    if ($Code -eq 'CommandModuleExportMethods' -and $normalizedPath -match '(?i)(?:^|/)CommonModules/[^/]+/Module\.bsl$') {
-        return 'CommandModuleExportMethods относится к модулям команд и общих команд; обычный общий модуль не является модулем команды.'
+    if ($Code -eq 'CompilationDirectiveLost' -and $normalizedPath -match '(?i)(?:^|/)ManagerModule\.bsl$') {
+        return 'Модуль менеджера выполняется на сервере и не использует директивы компиляции методов формы; BSL LS анализирует отдельный BSL-файл без типа модуля из метаданных.'
     }
 
-    if ($Code -eq 'CommandModuleExportMethods' -and $normalizedPath -match '(?i)(?:^|/)Forms/[^/]+/Module\.bsl$') {
-        return 'CommandModuleExportMethods относится к модулям команд и общих команд; модуль управляемой формы не является модулем команды.'
+    if ($Code -eq 'CommandModuleExportMethods' -and
+        $normalizedPath -notmatch '(?i)(?:^|/)(?:CommonCommands|Commands)/[^/]+/CommandModule\.bsl$') {
+        return 'CommandModuleExportMethods применимо только к модулям команд и общих команд; данный тип модуля определяется по метаданным и не является командным модулем.'
     }
 
-    if ($Code -eq 'CommonModuleMissingAPI' -and $normalizedPath -match '(?i)(?:^|/)Forms/[^/]+/Module\.bsl$') {
-        return 'CommonModuleMissingAPI проверяет структуру общего модуля; модуль управляемой формы не является общим модулем.'
+    if ($Code -eq 'CommonModuleMissingAPI' -and
+        $normalizedPath -notmatch '(?i)(?:^|/)CommonModules/[^/]+/Module\.bsl$') {
+        return 'CommonModuleMissingAPI проверяет структуру общего модуля; тип текущего BSL-модуля определяется метаданными, и это не общий модуль.'
+    }
+
+    if ($Code -eq 'DataExchangeLoading' -and $normalizedPath -match '(?i)(?:^|/)Forms/[^/]+/Module\.bsl$') {
+        $method = Get-MethodBounds -SourceLines $SourceLines -Line $Line
+        if ($method -and $method.Name -eq 'ПередЗаписью') {
+            return 'ПередЗаписью в модуле управляемой формы — клиентское событие формы с параметрами Отказ и ПараметрыЗаписи; проверка ОбменДанными.Загрузка относится к объектному обработчику записи, которого здесь нет.'
+        }
+    }
+
+    if ($Code -eq 'UnusedParameters') {
+        $method = Get-MethodBounds -SourceLines $SourceLines -Line $Line
+        $parameterMatch = [regex]::Match($Message, '(?i)параметр\s+["''](?<name>[^"'']+)["'']')
+        if ($method -and $parameterMatch.Success) {
+            $parameterName = $parameterMatch.Groups['name'].Value
+            if ($method.Name -eq 'Подключаемый_ПродолжитьВыполнениеКомандыНаСервере' -and
+                $parameterName -eq 'ДополнительныеПараметры' -and
+                $normalizedPath -match '(?i)(?:^|/)Forms/[^/]+/Module\.bsl$') {
+                return 'ДополнительныеПараметры — часть стандартной сигнатуры подключаемого обработчика команды расширения; параметр должен оставаться в сигнатуре, хотя этот обработчик его не использует.'
+            }
+            if ($method.Name -eq 'Печать' -and $parameterName -eq 'ПараметрыВывода' -and
+                $normalizedPath -match '(?i)(?:^|/)ManagerModule\.bsl$') {
+                return 'ПараметрыВывода — обязательный параметр стандартного интерфейса печати БСП; его нельзя удалять из сигнатуры переопределяемого метода.'
+            }
+        }
     }
 
     if ($Code -eq 'OrdinaryAppSupport') {
@@ -620,6 +717,7 @@ if ($mrUri.Scheme -notin @('http', 'https')) {
     throw 'Only HTTP or HTTPS GitLab URLs are supported.'
 }
 $mrIid = [int]$Matches.iid
+$script:reviewMrIid = [string]$mrIid
 
 if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
     throw "Bundled BSL LS profile not found next to the review runner: $configPath"
@@ -643,7 +741,9 @@ $mrApi = "$apiRoot/projects/$projectId/merge_requests/$mrIid"
 
 Write-Host "Reading MR !$mrIid from GitLab (GET only)..."
 $mr = Invoke-GitLabGet -Uri $mrApi
+Stop-ReviewIfCancelled
 $changesResponse = Invoke-GitLabGet -Uri "$mrApi/changes"
+Stop-ReviewIfCancelled
 if ($changesResponse.PSObject.Properties.Name -contains 'overflow' -and $changesResponse.overflow) {
     throw 'GitLab reports an overflowed diff. Review is stopped to avoid analyzing an incomplete change set.'
 }
@@ -651,8 +751,11 @@ if ($changesResponse.PSObject.Properties.Name -contains 'overflow' -and $changes
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $runSuffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $outputDir = Join-Path $OutputRoot ("MR-{0}-{1}-{2}" -f $mrIid, $timestamp, $runSuffix)
+$script:reviewOutputRoot = $OutputRoot
+$script:reviewOutputDir = $outputDir
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP)
 $workspace = Join-Path $tempRoot ("AFL-MR-Review-{0}-{1}" -f $mrIid, $runSuffix)
+$script:reviewWorkspace = $workspace
 $sourceDir = Join-Path $workspace 'src'
 $analysisOutputDir = Join-Path $workspace 'analysis'
 New-Item -ItemType Directory -Path $sourceDir -Force | Out-Null
@@ -672,6 +775,7 @@ $diffFallbackRecords = [System.Collections.Generic.List[object]]::new()
 $downloadedCount = 0
 
 foreach ($change in $changesResponse.changes) {
+    Stop-ReviewIfCancelled
     $newPath = [string]$change.new_path
     $oldPath = [string]$change.old_path
     $isDeleted = [bool]$change.deleted_file
@@ -821,8 +925,7 @@ if ($downloadedCount -gt 0) {
         '--outputDir', $analysisOutputDir,
         '--reporter', 'json'
     )
-    & $javaPath @javaArguments *> $analysisLogPath
-    $analysisExitCode = $LASTEXITCODE
+    $analysisExitCode = Invoke-CancellableProcess -FilePath $javaPath -Arguments $javaArguments -LogPath $analysisLogPath
     $jsonCandidates = @(Get-ChildItem -LiteralPath $analysisOutputDir -Filter '*.json' -File -ErrorAction SilentlyContinue)
     if ($jsonCandidates.Count -eq 0) {
         throw "BSL LS did not produce a JSON report (exit code $analysisExitCode). See $analysisLogPath"
@@ -832,6 +935,7 @@ if ($downloadedCount -gt 0) {
     $analysis = Get-Content -LiteralPath $analyzerJsonPath -Raw | ConvertFrom-Json
 
     foreach ($fileInfo in $analysis.fileinfos) {
+            Stop-ReviewIfCancelled
         $analyzedPath = Get-FileUriPath -Value ([string]$fileInfo.mdoRef)
         if (-not $analyzedPath) {
             $analyzedPath = Get-FileUriPath -Value ([string]$fileInfo.path)
@@ -863,7 +967,8 @@ if ($downloadedCount -gt 0) {
             $repositoryPath = if ($fileRecord) { [string]$fileRecord.RepositoryPath } else { [string]$fileInfo.path }
             $suppressionReason = if ($fileKey -and $fileRecord) {
                 Get-ReviewSuppressionReason -Code ([string]$diagnostic.code) `
-                    -RepositoryPath $repositoryPath -Line $startLine -SourceLines $sourceLinesByFile[$fileKey]
+                    -RepositoryPath $repositoryPath -Line $startLine -Message ([string]$diagnostic.message) `
+                    -SourceLines $sourceLinesByFile[$fileKey]
             } else { $null }
             $methodIdentity = if ($fileRecord) {
                 Get-MethodIdentity -SourceLines $sourceLinesByFile[$fileKey] -Line $startLine
@@ -1077,7 +1182,7 @@ if ($outsideCandidateFiles.Count -gt 0) {
             '--outputDir', $baselineAnalysisDir,
             '--reporter', 'json'
         )
-        & $javaPath @baselineArguments *> $baselineLogPath
+        $baselineExitCode = Invoke-CancellableProcess -FilePath $javaPath -Arguments $baselineArguments -LogPath $baselineLogPath
         $baselineJsonCandidates = @(Get-ChildItem -LiteralPath $baselineAnalysisDir -Filter '*.json' -File)
         if ($baselineJsonCandidates.Count -eq 0) {
             throw "BSL LS did not produce a baseline JSON report. See $baselineLogPath"
@@ -1175,8 +1280,16 @@ if (-not $SkipEdt) {
     }
     catch {
         $edtError = $_.Exception.Message
+        if (Test-ReviewCancellationRequested) {
+            if ($edtError -match '(?i)Files changed during EDT validation|Could not restore|Original branch .* moved|refusing automatic branch switch') {
+                Write-Host "Cancellation requested, but the original branch could not be restored safely: $edtError"
+                Stop-ReviewIfCancelled -ExitCode 131
+            }
+            Stop-ReviewIfCancelled
+        }
         Write-Warning "EDT review was not completed: $edtError"
     }
+    Stop-ReviewIfCancelled
 }
 
 # Collapse only analyzer pairs whose equivalence was confirmed. A match requires
@@ -1511,6 +1624,27 @@ elseif ($edtReview) {
     $reportLines.Add("- Запущена валидация EDT в существующем проекте; профиль содержит $($edtReview.activeRuleCount) активных правил EDT.")
     $reportLines.Add("- Сверены исходный код МР $($edtReview.headSha) и база $($edtReview.baselineSha); новых маркеров в изменённых объектах: $(@($edtReview.findings).Count).")
     $reportLines.Add("- Проверено объектов: $(@($edtReview.objectsChecked).Count); несопоставленных маркеров source: $($edtReview.sourceUnmappedMarkers).")
+    if (@($edtReview.filteredFindings).Count -gt 0) {
+        $reportLines.Add("- Отфильтровано подозрительных EDT-23: $(@($edtReview.filteredFindings).Count); для них не найдено изменения исходного файла или упоминания метода в строках diff.")
+        foreach ($filteredFinding in $edtReview.filteredFindings) {
+            $filteredPath = @($filteredFinding.Paths | Select-Object -First 1)
+            $reportLines.Add(("  - {0}: {1} — {2}" -f $filteredFinding.ObjectName, (Escape-MarkdownCell $filteredFinding.Message), $filteredPath))
+            $reportLines.Add(("    Причина: {0}" -f (Escape-MarkdownCell $filteredFinding.Reason)))
+            if ($filteredFinding.Verification -and $filteredFinding.Verification.State -ne 'not_checked') {
+                $reportLines.Add(("    Доп.проверка: {0}. {1}" -f $filteredFinding.Verification.State, (Escape-MarkdownCell $filteredFinding.Verification.Details)))
+            }
+        }
+    }
+    $verifiedFindings = @($edtReview.findings | Where-Object { $_.Verification -and $_.Verification.State -ne 'not_checked' })
+    if ($verifiedFindings.Count -gt 0) {
+        $reportLines.Add('')
+        $reportLines.Add('### Дополнительные проверки сомнительных EDT-замечаний')
+        $reportLines.Add('Раннер сверил отдельные выводы с исходниками и метаданными МР; это помогает обнаруживать ссылки, привязки обработчиков и расхождения с моделью формы.')
+        foreach ($verifiedFinding in ($verifiedFindings | Sort-Object RuleKey, ObjectName, Location, Message)) {
+            $reportLines.Add(("- EDT-{0} / {1}: {2}" -f $verifiedFinding.RuleKey, (Escape-MarkdownCell $verifiedFinding.ObjectName), (Escape-MarkdownCell $verifiedFinding.Verification.State)))
+            $reportLines.Add(("  {0}" -f (Escape-MarkdownCell $verifiedFinding.Verification.Details)))
+        }
+    }
     $reportLines.Add('- EDT-маркеры сопоставляются с GitLab diff по пути и номеру строки, если позиция точна. Для маркера вне diff или с неоднозначным местом публикуется комментарий к МР с указанием объекта/файла.')
     if (@($edtReview.findings).Count -eq 0) {
         $reportLines.Add('Новых замечаний профиля AFL EDT по затронутым объектам не обнаружено.')
@@ -1563,6 +1697,7 @@ if ($changesResponse.PSObject.Properties.Name -contains 'overflow' -and $changes
     $reportLines.Add('ВНИМАНИЕ: GitLab сообщает об усечённом diff; автоматический анализ остановлен бы до выдачи отчёта.')
 }
 $reportPath = Join-Path $outputDir 'review.md'
+Stop-ReviewIfCancelled
 Set-Content -LiteralPath $reportPath -Value $reportLines -Encoding UTF8
 
 Write-Host ''

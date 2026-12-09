@@ -342,7 +342,9 @@ Copy-Item -LiteralPath $runtimeInstaller -Destination (Join-Path $installRoot 'I
 if ($LASTEXITCODE -ne 0) { throw "Установка локального runtime завершилась с кодом $LASTEXITCODE." }
 $venvRoot = Join-Path $installRoot 'venv'
 $venvPython = Join-Path $venvRoot 'Scripts\python.exe'
+$venvPythonw = Join-Path $venvRoot 'Scripts\pythonw.exe'
 if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) { throw 'В локальном runtime не создано окружение приложения.' }
+if (-not (Test-Path -LiteralPath $venvPythonw -PathType Leaf)) { throw 'В локальном runtime отсутствует pythonw.exe для запуска GUI без консольного окна.' }
 Copy-Item -Path $payloadSource -Destination $installRoot -Recurse -Force
 $templateForStartup = Join-Path $sourceRoot 'config.example.toml'
 if (-not (Test-Path -LiteralPath $templateForStartup -PathType Leaf)) {
@@ -474,7 +476,16 @@ if not exist "$venvPython" (
     exit /b 1
   )
 )
-"$venvPython" -c "import PySide6.QtQuick" >nul 2>nul
+if not exist "$venvPythonw" (
+  echo GUI runtime is missing. Restoring it...
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$installRoot\Install-LocalRuntime.ps1" -Root "$installRoot"
+  if errorlevel 1 (
+    echo Failed to restore the GUI runtime. Run the installer again.
+    pause
+    exit /b 1
+  )
+)
+"$venvPythonw" -c "import PySide6.QtQuick" >nul 2>nul
 if errorlevel 1 (
   echo Qt Quick is missing or damaged. Restoring local runtime...
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$installRoot\Install-LocalRuntime.ps1" -Root "$installRoot"
@@ -484,7 +495,7 @@ if errorlevel 1 (
     exit /b 1
   )
 )
-"$venvPython" -m mr_guard.qt_gui --config "$configPath" %* >> "%STARTUP_LOG%" 2>&1
+"$venvPythonw" -m mr_guard.qt_gui --config "$configPath" %* >> "%STARTUP_LOG%" 2>&1
 if errorlevel 1 (
   echo Axioma MR Guard failed to start. Diagnostic output:
   type "%STARTUP_LOG%"
@@ -496,23 +507,14 @@ if errorlevel 1 (
 endlocal
 "@
 Set-Content -LiteralPath $launcher -Value $launcherText -Encoding ASCII
-$hiddenLauncher = Join-Path $installRoot 'AxiomaMRGuard.vbs'
-$escapedInstallRoot = $installRoot.Replace('"', '""')
-$escapedLauncher = $launcher.Replace('"', '""')
-$hiddenLauncherText = @"
-Set shell = CreateObject("WScript.Shell")
-shell.CurrentDirectory = "$escapedInstallRoot"
-shell.Run """$escapedLauncher""", 0, False
-"@
-Set-Content -LiteralPath $hiddenLauncher -Value $hiddenLauncherText -Encoding ASCII
 $shortcutPath = ''
 if (-not $testInstall) {
     $desktop = [Environment]::GetFolderPath('Desktop')
     $shortcutPath = Join-Path $desktop 'Axioma MR Guard.lnk'
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
-    $shortcut.Arguments = "//B //Nologo `"$hiddenLauncher`""
+    $shortcut.TargetPath = $venvPythonw
+    $shortcut.Arguments = "-m mr_guard.qt_gui --config `"$configPath`""
     $shortcut.WorkingDirectory = $installRoot
     $shortcut.Description = 'Мониторинг MR Аксиомы и АФЛ'
     $shortcut.Save()
@@ -532,6 +534,8 @@ if (-not $testInstall) {
     Write-Host 'Системные инструменты не менялись. Перезапуск оболочки для обновления PATH не требуется.'
     if (-not $NoLaunch) {
         $launchNow = Read-Host 'Запустить приложение сейчас? [Y/n]'
-        if ($launchNow -notmatch '^(n|нет)$') { Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList "//B //Nologo `"$hiddenLauncher`"" -WindowStyle Hidden }
+        if ($launchNow -notmatch '^(n|нет)$') {
+            Start-Process -FilePath $venvPythonw -ArgumentList "-m mr_guard.qt_gui --config `"$configPath`"" -WorkingDirectory $installRoot -WindowStyle Hidden
+        }
     }
 }

@@ -1586,7 +1586,7 @@
       "type": "CODE_SMELL",
       "severity": "MINOR",
       "internalCode": "com.e1c.v8codestyle.bsl:module-unused-local-variable",
-      "name": "Возможно, переменная еще не была проинициализирована",
+      "name": "Неиспользуемая локальная переменная",
       "active": true
     },
     {

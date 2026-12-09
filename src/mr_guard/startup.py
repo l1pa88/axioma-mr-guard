@@ -37,6 +37,8 @@ class StartupEnvironment(QObject):
         self._issues: list[str] = []
         self._repair_available = self._runtime_installer_path() is not None
         self._sync_user_environment()
+        self._configure_detected_defaults([])
+        self._prepend_local_runtime_path()
 
     @Property(bool, notify=changed)
     def checking(self) -> bool:
@@ -345,6 +347,22 @@ class StartupEnvironment(QObject):
         jar = self._find_bsl_jar()
         if jar:
             os.environ.setdefault("AXIOMA_MR_BSL_JAR", str(jar))
+
+    def _prepend_local_runtime_path(self) -> None:
+        tools = self.app_dir / "tools"
+        java_bins = [path.parent for path in tools.glob("java/**/bin/java.exe")]
+        candidates = [
+            tools / "git" / "cmd",
+            tools / "powershell",
+            *java_bins,
+            self.app_dir / "venv" / "Scripts",
+        ]
+        additions = [str(path) for path in candidates if path.is_dir()]
+        current = os.environ.get("PATH", "")
+        existing = {part.casefold().rstrip("\\/") for part in current.split(os.pathsep) if part}
+        additions = [path for path in additions if path.casefold().rstrip("\\/") not in existing]
+        if additions:
+            os.environ["PATH"] = os.pathsep.join([*additions, current])
 
     def _runtime_installer_path(self) -> Path | None:
         candidates = (

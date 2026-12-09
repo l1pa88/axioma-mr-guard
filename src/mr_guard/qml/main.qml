@@ -201,6 +201,13 @@ ApplicationWindow {
         onTriggered: window.applyTablePosition("afl")
     }
 
+    Timer {
+        id: searchDebounceTimer
+        interval: 160
+        repeat: false
+        onTriggered: mrModel.setSearch(search.text)
+    }
+
     Menu {
         id: axiomaContextMenu
         MenuItem { text: "Скопировать ссылку на MR"; onTriggered: backend.copyMrLink("axioma", window.contextAxiomaUrl) }
@@ -210,7 +217,11 @@ ApplicationWindow {
         MenuItem {
             text: "Запустить ревью"
             enabled: !backend.runnerRunning
-            onTriggered: backend.runReview(window.contextAxiomaUrl, window.contextAxiomaTitle)
+            onTriggered: {
+                window.selectedUrl = window.contextAxiomaUrl
+                window.selectedTitle = window.contextAxiomaTitle
+                reviewConfirm.open()
+            }
         }
     }
 
@@ -417,7 +428,11 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     placeholderText: "Поиск по заголовку MR, номеру задачи, автору или ветке…"
                     selectByMouse: true
-                    onTextChanged: mrModel.setSearch(text)
+                    onTextChanged: searchDebounceTimer.restart()
+                    onAccepted: {
+                        searchDebounceTimer.stop()
+                        mrModel.setSearch(text)
+                    }
                     background: Rectangle { radius: 7; color: "#f8fafc"; border.color: search.activeFocus ? "#5278b9" : "#d8e0ea" }
                 }
                 Label { text: "Состояние"; color: "#536177"; font.pixelSize: 12 }
@@ -547,22 +562,30 @@ ApplicationWindow {
                                 anchors.fill: parent; anchors.leftMargin: 6; spacing: 3
                                 Label { width: parent.width * 0.17; text: category; color: textColor; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
                                 Label { width: parent.width * 0.20; text: labels; color: textColor; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter; ToolTip.text: labels; ToolTip.visible: axiomaLabelsMouse.containsMouse; MouseArea { id: axiomaLabelsMouse; anchors.fill: parent; acceptedButtons: Qt.NoButton; hoverEnabled: true } }
-                                Label { width: parent.width * 0.10; text: gitlabState; color: textColor; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
+                                Label {
+                                    width: parent.width * (reviewing ? 0.13 : 0.10)
+                                    text: gitlabState
+                                    color: textColor
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                    leftPadding: reviewing ? 18 : 0
+                                }
                                 Label { width: parent.width * 0.20; text: author; color: textColor; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter; ToolTip.text: author; ToolTip.visible: authorMouse.containsMouse; MouseArea { id: authorMouse; anchors.fill: parent; acceptedButtons: Qt.NoButton; hoverEnabled: true } }
                                 Label {
-                                    width: parent.width * 0.33; text: (doubtfulLink ? "? " : (linked ? "↔ " : "")) + title; color: "#1769aa"; font.underline: titleMouse.containsMouse; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
+                                    width: parent.width * (reviewing ? 0.30 : 0.33); text: (doubtfulLink ? "? " : (linked ? "↔ " : "")) + title; color: "#1769aa"; font.underline: titleMouse.containsMouse; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
                                     ToolTip.text: title; ToolTip.visible: titleMouse.containsMouse
                                     MouseArea { id: titleMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onPressed: { mrList.forceActiveFocus(); mrList.currentIndex = index; backend.selectAxioma(index) } onClicked: backend.openUrl(url) }
                                 }
                             }
                             Item {
-                                width: 20; height: 20
-                                anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                                width: 16; height: 16
+                                x: parent.width * 0.37 + 12
+                                anchors.verticalCenter: parent.verticalCenter
                                 visible: reviewing
                                 z: 5
                                 RotationAnimator on rotation { from: 0; to: 360; duration: 850; loops: Animation.Infinite; running: parent.visible }
                                 Rectangle { anchors.fill: parent; radius: width / 2; color: "transparent"; border.color: "#9bbbe0"; border.width: 2 }
-                                Rectangle { width: 6; height: 6; radius: 3; anchors.horizontalCenter: parent.horizontalCenter; y: 1; color: "#1769aa" }
+                                Rectangle { width: 5; height: 5; radius: 2.5; anchors.horizontalCenter: parent.horizontalCenter; y: 1; color: "#1769aa" }
                             }
                         }
                         Label { anchors.centerIn: parent; visible: mrList.count === 0; text: "MR Аксиомы не загружены"; color: "#8792a2" }
@@ -571,7 +594,23 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Label { Layout.fillWidth: true; text: backend.detail; color: backend.status === "Есть ошибки" ? "#a23b43" : "#738096"; elide: Text.ElideRight; ToolTip.visible: detailMouse.containsMouse; ToolTip.text: backend.detail; MouseArea { id: detailMouse; anchors.fill: parent; hoverEnabled: true } }
                         Button { text: "Открыть MR"; enabled: mrList.currentIndex >= 0; onClicked: { const item = mrModel.row(mrList.currentIndex); if (item) backend.openUrl(item.url) } }
-                        Button { text: "Ревью выбранного"; enabled: mrList.currentIndex >= 0 && !backend.runnerRunning; onClicked: { const item = mrModel.row(mrList.currentIndex); if (item) { window.selectedUrl = item.url; window.selectedTitle = item.iid + " · " + item.title; reviewConfirm.open() } } }
+                        Button {
+                            text: backend.runnerReviewRunning ? (backend.runnerCancelRequested ? "Останавливаю…" : "Прервать ревью") : "Ревью выбранного"
+                            enabled: backend.runnerReviewRunning ? !backend.runnerCancelRequested : (mrList.currentIndex >= 0 && !backend.runnerRunning)
+                            highlighted: backend.runnerReviewRunning
+                            onClicked: {
+                                if (backend.runnerReviewRunning) {
+                                    backend.cancelReview()
+                                } else {
+                                    const item = mrModel.row(mrList.currentIndex)
+                                    if (item) {
+                                        window.selectedUrl = item.url
+                                        window.selectedTitle = item.iid + " · " + item.title
+                                        reviewConfirm.open()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -702,18 +741,18 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 text: backend.runnerRunning
-                      ? ((backend.runnerPublishing ? "Публикация: " : "Ревью: ") + backend.runnerStep)
+                      ? (backend.runnerCancelRequested ? "Отменяю ревью; жду возврата исходной ветки…" : ((backend.runnerPublishing ? "Публикация: " : "Ревью: ") + backend.runnerStep))
                       : (backend.cachedReviewAvailable ? backend.cachedReviewStatus
                       : (backend.runnerStatus.startsWith("Ревью завершилось") && backend.runnerResultMatchesSelection
                          ? (backend.runnerError.length ? "Результат ревью · ошибка" : "Результат ревью")
                          : backend.runnerStatus))
-                color: !backend.runnerRunning && backend.runnerError.length && backend.runnerStatus.startsWith("Ревью завершилось") ? "#76243b" : "#1a5fb4"
+                color: !backend.runnerRunning && backend.runnerError.length && (backend.runnerStatus.startsWith("Ревью завершилось") || backend.runnerStatus.startsWith("Ревью прервано:")) ? "#76243b" : "#1a5fb4"
                 font.pixelSize: 14
                 font.bold: backend.runnerRunning
                 font.underline: !backend.runnerRunning && (backend.cachedReviewAvailable || (backend.runnerStatus.startsWith("Ревью завершилось") && backend.runnerResultMatchesSelection))
                 elide: Text.ElideRight
                 ToolTip.visible: runnerStatusHover.containsMouse
-                ToolTip.text: backend.runnerRunning ? backend.runnerStep : (backend.cachedReviewAvailable ? "Открыть сохранённый результат ревью" : backend.runnerStatus)
+                ToolTip.text: backend.runnerRunning ? (backend.runnerCancelRequested ? "Раннер завершит текущий шаг, вернёт исходную ветку и удалит временные файлы" : backend.runnerStep) : (backend.cachedReviewAvailable ? "Открыть сохранённый результат ревью" : backend.runnerStatus)
                 MouseArea {
                     id: runnerStatusHover
                     anchors.fill: parent
@@ -1139,13 +1178,78 @@ ApplicationWindow {
         title: "Подтвердите запуск ревью"
         modal: true
         anchors.centerIn: parent
-        standardButtons: Dialog.Yes | Dialog.No
-        Label {
-            width: 470
-            wrapMode: Text.WordWrap
-            text: "Для EDT-проверки раннер временно переключит рабочую копию на базу и ветку MR, запустит валидацию и вернёт исходную ветку. Убедитесь, что EDT свободен от отладки, а в рабочей копии нет незакоммиченных изменений.\n\n" + window.selectedTitle
+        width: Math.min(window.width - 40, 640)
+        height: Math.min(window.height - 40, 330)
+        padding: 18
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 14
+            Label {
+                Layout.fillWidth: true
+                text: "Перед запуском проверьте рабочую копию"
+                font.pixelSize: 18
+                font.bold: true
+                color: "#263951"
+                wrapMode: Text.WordWrap
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                implicitHeight: 118
+                radius: 7
+                color: "#fff8e8"
+                border.color: "#ead39c"
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 7
+                    Label {
+                        Layout.fillWidth: true
+                        text: "Для EDT-проверки раннер временно переключит рабочую копию на базу и ветку MR, выполнит проверку и вернёт исходную ветку."
+                        font.pixelSize: 14
+                        color: "#3f4651"
+                        wrapMode: Text.WordWrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: "Перед продолжением убедитесь, что EDT не выполняет отладку и в рабочей копии нет незакоммиченных изменений."
+                        font.pixelSize: 14
+                        font.bold: true
+                        color: "#744f13"
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: window.selectedTitle
+                font.pixelSize: 14
+                color: "#1769aa"
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: "Отмена"
+                    font.pixelSize: 14
+                    implicitHeight: 40
+                    onClicked: reviewConfirm.close()
+                }
+                Button {
+                    text: "Запустить ревью"
+                    font.pixelSize: 14
+                    implicitHeight: 40
+                    highlighted: true
+                    onClicked: {
+                        reviewConfirm.close()
+                        backend.runReview(window.selectedUrl, window.selectedTitle)
+                    }
+                }
+            }
         }
-        onAccepted: backend.runReview(window.selectedUrl, window.selectedTitle)
     }
 
     Dialog {
@@ -1237,7 +1341,35 @@ ApplicationWindow {
                 Button { text: "Установить все"; onClicked: backend.selectAllRunnerNotes(true) }
                 Button { text: "Снять все"; onClicked: backend.selectAllRunnerNotes(false) }
                 Button { text: "Только inline"; onClicked: backend.selectOnlyRunnerInline() }
-                Label { Layout.fillWidth: true; text: "Отмечено: " + backend.runnerSelectedNoteCount + " из " + backend.runnerNotes.length; horizontalAlignment: Text.AlignRight; color: "#64748b" }
+                Label { Layout.fillWidth: true; text: "Отмечено: " + backend.runnerSelectedNoteCount + " из " + backend.runnerTotalNoteCount + " · показано: " + backend.runnerNotes.length; horizontalAlignment: Text.AlignRight; color: "#64748b" }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Label { text: "Критичность:"; color: "#526176"; font.bold: true }
+                Repeater {
+                    model: backend.runnerSeverityOptions
+                    delegate: CheckBox {
+                        required property var modelData
+                        checked: modelData.checked
+                        text: modelData.severity + " · " + modelData.count
+                        onClicked: backend.toggleRunnerSeverity(modelData.severity)
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Label { text: "Проверка:"; color: "#526176"; font.bold: true }
+                Repeater {
+                    model: backend.runnerAnalyzerOptions
+                    delegate: CheckBox {
+                        required property var modelData
+                        checked: modelData.checked
+                        text: modelData.analyzer + " · " + modelData.count
+                        onClicked: backend.toggleRunnerAnalyzer(modelData.analyzer)
+                    }
+                }
             }
             ScrollView {
                 Layout.fillWidth: true
@@ -1264,7 +1396,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     checked: modelData.selected
                                     text: (index + 1) + ". " + (modelData.inDiff ? "В diff · inline" : "Вне diff · общее замечание") + " · [" + modelData.severity + "] " + modelData.rule
-                                    onClicked: backend.setRunnerNoteSelected(index, checked)
+                                    onClicked: backend.setRunnerNoteSelected(modelData.noteIndex, checked)
                                 }
                                 Label { Layout.fillWidth: true; text: modelData.location; color: "#64748b"; wrapMode: Text.Wrap }
                                 TextArea {

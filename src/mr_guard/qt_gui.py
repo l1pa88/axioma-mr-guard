@@ -145,6 +145,7 @@ class MergeRequestModel(QAbstractListModel):
     def __init__(self, persist_filters: bool = False) -> None:
         super().__init__()
         self._rows: list[dict[str, Any]] = []
+        self._visible_rows_cache: list[dict[str, Any]] | None = None
         self._query = ""
         self._state_filters: set[str] = set()
         self._stage_filters: set[str] = set()
@@ -180,6 +181,7 @@ class MergeRequestModel(QAbstractListModel):
         previous_rows = self._rows
         old_ids = [str(row.get("linkKey") or row.get("stateKey") or row.get("iid", "")) for row in self._visible_rows()]
         self._rows = rows
+        self._visible_rows_cache = None
         if rows:
             available_states = {str(row.get("gitlabState", "")) for row in rows}
             available_labels = {
@@ -201,8 +203,10 @@ class MergeRequestModel(QAbstractListModel):
             self.notifyRowsChanged()
             return
         self._rows = previous_rows
+        self._visible_rows_cache = None
         self.beginResetModel()
         self._rows = rows
+        self._visible_rows_cache = None
         self.endResetModel()
         self.filtersChanged.emit()
 
@@ -222,6 +226,8 @@ class MergeRequestModel(QAbstractListModel):
         return visible[index] if 0 <= index < len(visible) else None
 
     def _visible_rows(self) -> list[dict[str, Any]]:
+        if self._visible_rows_cache is not None:
+            return self._visible_rows_cache
         query = self._query.casefold().strip()
         rows = [
             row for row in self._rows
@@ -232,6 +238,7 @@ class MergeRequestModel(QAbstractListModel):
         ]
         if self._sort_column:
             rows.sort(key=lambda row: self._sort_value(row.get(self._sort_column, "")), reverse=self._sort_descending)
+        self._visible_rows_cache = rows
         return rows
 
     @staticmethod
@@ -247,6 +254,7 @@ class MergeRequestModel(QAbstractListModel):
         else:
             self._sort_column = column
             self._sort_descending = False
+        self._visible_rows_cache = None
         self.beginResetModel()
         self.endResetModel()
         self.filtersChanged.emit()
@@ -324,6 +332,7 @@ class MergeRequestModel(QAbstractListModel):
             return
         self.beginResetModel()
         setattr(self, attribute, current)
+        self._visible_rows_cache = None
         self.endResetModel()
         self._save_filters()
         self.filtersChanged.emit()
@@ -334,6 +343,7 @@ class MergeRequestModel(QAbstractListModel):
             return
         self.beginResetModel()
         self._query = value
+        self._visible_rows_cache = None
         self.endResetModel()
         self.filtersChanged.emit()
 
@@ -363,6 +373,7 @@ class MergeRequestModel(QAbstractListModel):
             return
         self.beginResetModel()
         setattr(self, attribute, set())
+        self._visible_rows_cache = None
         self.endResetModel()
         self._save_filters()
         self.filtersChanged.emit()
@@ -413,6 +424,9 @@ class MrGuardBridge(QObject):
         self._runner_error = ""
         self._runner_log = ""
         self._runner_running = False
+        self._runner_cancel_requested = False
+        self._runner_cancel_path = ""
+        self._runner_process: subprocess.Popen[str] | None = None
         self._runner_iid = ""
         self._runner_started_at: float | None = None
         self._runner_elapsed_seconds = 0
@@ -422,6 +436,8 @@ class MrGuardBridge(QObject):
         self._runner_report_text = ""
         self._runner_annotations_path = ""
         self._runner_notes: list[dict[str, Any]] = []
+        self._runner_severity_filters: set[str] | None = None
+        self._runner_analyzer_filters: set[str] | None = None
         self._runner_blocked_count = 0
         self._runner_review_succeeded = False
         self._runner_publishing = False
@@ -490,6 +506,10 @@ class MrGuardBridge(QObject):
     def runnerRunning(self) -> bool:
         return self._runner_running or self._runner_publishing
 
+    @Property(bool, notify=runnerChanged)
+    def runnerCancelRequested(self) -> bool:
+        return self._runner_cancel_requested
+
     @Property(str, notify=runnerChanged)
     def runnerIid(self) -> str:
         return self._runner_iid
@@ -520,7 +540,45 @@ class MrGuardBridge(QObject):
 
     @Property("QVariantList", notify=runnerChanged)
     def runnerNotes(self) -> list[dict[str, Any]]:
-        return [dict(note) for note in self._runner_notes]
+        return [
+            {**note, "noteIndex": index}
+            for index, note in enumerate(self._runner_notes)
+            if self._runner_severity_filters is None or note.get("severity") in self._runner_severity_filters
+            if self._runner_analyzer_filters is None or note.get("analyzer") in self._runner_analyzer_filters
+        ]
+
+    @Property("QVariantList", notify=runnerChanged)
+    def runnerSeverityOptions(self) -> list[dict[str, Any]]:
+        order = ("BLOCKER", "CRITICAL", "MAJOR", "MINOR", "INFO")
+        counts: dict[str, int] = {}
+        for note in self._runner_notes:
+            severity = str(note.get("severity", "INFO")).upper()
+            counts[severity] = counts.get(severity, 0) + 1
+        levels = [severity for severity in order if severity in counts]
+        levels.extend(sorted((severity for severity in counts if severity not in order), key=str.casefold))
+        return [
+            {"severity": severity, "count": counts[severity], "checked": self._runner_severity_filters is None or severity in self._runner_severity_filters}
+            for severity in levels
+        ]
+
+    @Property(int, notify=runnerChanged)
+    def runnerTotalNoteCount(self) -> int:
+        return len(self._runner_notes)
+
+    @Property("QVariantList", notify=runnerChanged)
+    def runnerAnalyzerOptions(self) -> list[dict[str, Any]]:
+        counts = {"BSL LS": 0, "EDT": 0}
+        for note in self._runner_notes:
+            analyzer = str(note.get("analyzer", "BSL LS"))
+            counts[analyzer] = counts.get(analyzer, 0) + 1
+        return [
+            {
+                "analyzer": analyzer,
+                "count": counts[analyzer],
+                "checked": self._runner_analyzer_filters is None or analyzer in self._runner_analyzer_filters,
+            }
+            for analyzer in ("BSL LS", "EDT")
+        ]
 
     @Property(int, notify=runnerChanged)
     def runnerSelectedNoteCount(self) -> int:
@@ -958,6 +1016,8 @@ class MrGuardBridge(QObject):
             self._set_runner("Не удалось подготовить запуск", str(error), "")
             return
         self._runner_notes = []
+        self._runner_severity_filters = None
+        self._runner_analyzer_filters = None
         match = re.search(r"/merge_requests/(\d+)(?:/|$)", urlsplit(url).path)
         self._runner_iid = f"!{match.group(1)}" if match else ""
         self._runner_result_url = url
@@ -969,9 +1029,56 @@ class MrGuardBridge(QObject):
         self._runner_result_color = "#64748b"
         self._runner_publish_status = ""
         self._runner_publish_error = ""
+        self._runner_cancel_requested = False
+        with tempfile.NamedTemporaryFile(prefix="axioma-mr-review-cancel-", suffix=".flag", delete=False) as handle:
+            cancel_path = handle.name
+        Path(cancel_path).unlink(missing_ok=True)
+        self._runner_cancel_path = cancel_path
+        env["AXIOMA_MR_CANCEL_FILE"] = cancel_path
         self._set_runner(f"Запускаю ревью: {title}", "", "")
         thread = threading.Thread(target=self._run_runner_worker, args=(command, env), daemon=True, name="mr-guard-review-runner")
         thread.start()
+
+    @Slot()
+    def cancelReview(self) -> None:
+        if not self._runner_running or self._runner_cancel_requested:
+            return
+        try:
+            if self._runner_cancel_path:
+                Path(self._runner_cancel_path).write_text("cancel\n", encoding="utf-8")
+            self._runner_cancel_requested = True
+            self.runnerChanged.emit()
+        except OSError as error:
+            self._runner_error = f"Не удалось запросить отмену ревью: {error}"
+            self.runnerChanged.emit()
+
+    @Slot(str)
+    def toggleRunnerSeverity(self, severity: str) -> None:
+        present = {str(note.get("severity", "INFO")).upper() for note in self._runner_notes}
+        value = str(severity).upper()
+        if value not in present:
+            return
+        selected = set(present) if self._runner_severity_filters is None else set(self._runner_severity_filters)
+        if value in selected:
+            selected.remove(value)
+        else:
+            selected.add(value)
+        self._runner_severity_filters = None if selected == present else selected
+        self.runnerChanged.emit()
+
+    @Slot(str)
+    def toggleRunnerAnalyzer(self, analyzer: str) -> None:
+        present = {"BSL LS", "EDT"}
+        value = str(analyzer)
+        if value not in present:
+            return
+        selected = set(present) if self._runner_analyzer_filters is None else set(self._runner_analyzer_filters)
+        if value in selected:
+            selected.remove(value)
+        else:
+            selected.add(value)
+        self._runner_analyzer_filters = None if selected == present else selected
+        self.runnerChanged.emit()
 
     @Slot()
     def clearRunnerError(self) -> None:
@@ -1096,6 +1203,8 @@ class MrGuardBridge(QObject):
                 self._runner_report_text = f"Не удалось прочитать технический отчёт: {report_error}\n\n{plain_log}"
 
         self._runner_notes = []
+        self._runner_severity_filters = None
+        self._runner_analyzer_filters = None
         self._runner_blocked_count = 0
         self._runner_review_succeeded = success
         if not success:
@@ -1149,6 +1258,7 @@ class MrGuardBridge(QObject):
                     self._runner_notes.append({
                         "kind": kind,
                         "inDiff": kind == "inline",
+                        "analyzer": "EDT" if str(raw_note.get("rule", "")).startswith("edt-rules:") else "BSL LS",
                         "severity": str(raw_note.get("severity", "INFO")).upper(),
                         "rule": str(raw_note.get("rule", "")),
                         "file": file_path,
@@ -2030,8 +2140,10 @@ class MrGuardBridge(QObject):
         return "", found_version
 
     def _run_runner_worker(self, command: list[str], env: dict[str, str]) -> None:
+        process: subprocess.Popen[str] | None = None
         try:
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0, env=env)
+            self._runner_process = process
             output: list[str] = []
             assert process.stdout is not None
             for line in process.stdout:
@@ -2039,7 +2151,11 @@ class MrGuardBridge(QObject):
                 output.append(clean)
                 self.eventSignal.emit("runner_line", clean)
             return_code = process.wait()
-            if return_code == 0:
+            if return_code == 130 and self._runner_cancel_requested:
+                self.eventSignal.emit("runner_cancelled", None)
+            elif return_code == 131 and self._runner_cancel_requested:
+                self.eventSignal.emit("runner_cancel_failed", "Раннер остановлен, но не смог безопасно вернуть исходную ветку. Проверьте незакоммиченные изменения в EDT-проекте и переключите ветку вручную.")
+            elif return_code == 0:
                 self.eventSignal.emit("runner_done", "Ревью завершилось успешно.")
             else:
                 explanation = self._diagnose_runner_return(return_code, output)
@@ -2048,6 +2164,15 @@ class MrGuardBridge(QObject):
             self.eventSignal.emit("runner_error", self._diagnose_os_error(error))
         except Exception as error:
             self.eventSignal.emit("runner_error", self._diagnosis(f"Ошибка запуска раннера: {type(error).__name__}: {error}", "Проверьте журнал приложения и пути к PowerShell, Java, BSL Language Server и скрипту раннера."))
+        finally:
+            if process is not None:
+                self._runner_process = None
+            if self._runner_cancel_path:
+                try:
+                    Path(self._runner_cancel_path).unlink(missing_ok=True)
+                except OSError:
+                    LOGGER.warning("Could not remove review cancellation marker: %s", self._runner_cancel_path)
+                self._runner_cancel_path = ""
 
     def _diagnose_runner_return(self, return_code: int, output: list[str]) -> str:
         text = "\n".join(output)
@@ -2115,6 +2240,7 @@ class MrGuardBridge(QObject):
                 self._runner_elapsed_seconds = int(time.monotonic() - self._runner_started_at)
             self._runner_started_at = None
             self._runner_clock.stop()
+            self._runner_cancel_requested = False
         self._runner_status, self._runner_error, self._runner_log = status, error, log
         self._runner_running = is_running
         self.runnerChanged.emit()
@@ -2152,6 +2278,19 @@ class MrGuardBridge(QObject):
             )
             self._load_runner_result(success=False, error=str(payload))
             self._set_runner("Ревью завершилось с ошибкой", str(payload), self._runner_log)
+        elif name == "runner_cancelled":
+            self._runner_result_headline = "Ревью прервано. Временные файлы удалены, исходная ветка восстановлена."
+            self._runner_result_color = "#64748b"
+            self._runner_publication_preview = ""
+            self._runner_review_succeeded = False
+            self._set_runner("Ревью прервано", "", self._runner_log)
+        elif name == "runner_cancel_failed":
+            message = str(payload)
+            self._runner_result_headline = "Ревью прервано, исходную ветку не удалось восстановить автоматически."
+            self._runner_result_color = "#76243b"
+            self._runner_publication_preview = message
+            self._runner_review_succeeded = False
+            self._set_runner("Ревью прервано: требуется проверить ветку", message, self._runner_log)
         elif name == "runner_publish_line":
             clean = self._strip_runner_ansi(str(payload)).strip()
             self._runner_log = (self._runner_log + "[Публикация] " + clean + "\n")[-20000:]
@@ -2187,8 +2326,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(threadName)s] %(name)s: %(message)s", handlers=[RotatingFileHandler(log_path, maxBytes=2_000_000, backupCount=4, encoding="utf-8")], force=True)
     app = QGuiApplication(sys.argv[:1])
     app.setApplicationName("Axioma MR Guard")
-    bridge = MrGuardBridge(args.config)
     environment_manager = StartupEnvironment(APP_DIR, args.config)
+    bridge = MrGuardBridge(args.config)
     update_manager = GitUpdater(APP_DIR)
     bridge.eventSignal.connect(bridge._runner_event)
     engine = QQmlApplicationEngine()
