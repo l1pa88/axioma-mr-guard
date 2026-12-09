@@ -9,6 +9,7 @@ import re
 import queue
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -280,13 +281,10 @@ class MrGuardWindow:
         self.notebook.pack(fill="both", expand=True, padx=18, pady=(14, 18))
         self.monitor_tab = ttk.Frame(self.notebook, padding=16)
         self.settings_tab = ttk.Frame(self.notebook, padding=16)
-        self.checks_tab = ttk.Frame(self.notebook, padding=16)
         self.notebook.add(self.monitor_tab, text="  Мониторинг  ")
         self.notebook.add(self.settings_tab, text="  Настройки  ")
-        self.notebook.add(self.checks_tab, text="  Проверки  ")
         self._build_monitor_tab()
         self._build_settings_tab()
-        self._build_checks_tab()
 
         if self._initial_error:
             self.root.after(
@@ -309,13 +307,6 @@ class MrGuardWindow:
         self.check_button = ttk.Button(controls, text="↻  Проверить сейчас", command=self.check_now)
         self.check_button.pack(side="left", padx=(8, 0))
         ttk.Button(controls, text="⚙  Настройки", command=lambda: self.notebook.select(self.settings_tab)).pack(side="right")
-        self.apply_var = tk.BooleanVar(value=False)
-        self.apply_check = ttk.Checkbutton(
-            controls,
-            text="Разрешить менять метки и комментировать MR при ошибке",
-            variable=self.apply_var,
-        )
-        self.apply_check.pack(side="right", padx=(0, 14))
 
         summary = ttk.Frame(self.monitor_tab)
         summary.pack(fill="x", pady=(0, 12))
@@ -471,56 +462,78 @@ class MrGuardWindow:
 
     def _build_settings_tab(self) -> None:
         top = ttk.Frame(self.settings_tab)
-        top.pack(fill="x", pady=(0, 12))
-        ttk.Label(top, text="Подключения и правила", font=("Segoe UI Semibold", 14)).pack(side="left")
+        top.pack(fill="x", pady=(0, 10))
+        ttk.Label(top, text="Настройки приложения", font=("Segoe UI Semibold", 14)).pack(side="left")
         self.save_button = ttk.Button(top, text="Сохранить настройки", style="Accent.TButton", command=self.save_settings)
         self.save_button.pack(side="right")
+        ttk.Label(
+            self.settings_tab,
+            text="Обычно достаточно настроить доступы в инсталляторе. Здесь можно проверить адреса и изменить правила работы приложения.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(0, 8))
 
-        general = ttk.LabelFrame(self.settings_tab, text="Опрос и состояние", padding=12)
-        general.pack(fill="x", pady=(0, 12))
-        ttk.Label(general, text="Интервал, сек.").grid(row=0, column=0, sticky="w")
-        ttk.Spinbox(general, from_=10, to=86400, textvariable=self.poll_interval_var, width=10).grid(row=0, column=1, sticky="w", padx=(8, 24))
-        ttk.Label(general, text="SQLite-файл состояния").grid(row=0, column=2, sticky="w")
-        ttk.Entry(general, textvariable=self.database_var, width=45).grid(row=0, column=3, sticky="ew", padx=(8, 18))
-        ttk.Label(general, text="Уровень журнала").grid(row=0, column=4, sticky="w")
-        ttk.Combobox(general, textvariable=self.log_level_var, values=("DEBUG", "INFO", "WARNING", "ERROR"), width=10, state="readonly").grid(row=0, column=5, sticky="w", padx=(8, 0))
-        general.columnconfigure(3, weight=1)
+        self.settings_notebook = ttk.Notebook(self.settings_tab)
+        self.settings_notebook.pack(fill="both", expand=True)
+        general = self._settings_page(self.settings_notebook, "Основные")
+        gitlab = self._settings_page(self.settings_notebook, "GitLab")
+        tracker = self._settings_page(self.settings_notebook, "Yandex Tracker")
+        advanced = self._settings_page(self.settings_notebook, "Дополнительно")
 
-        notifications = ttk.LabelFrame(self.settings_tab, text="Звуковые оповещения по MR AFL", padding=10)
+        ttk.Label(
+            general,
+            text="Управляйте частотой обновления и звуковыми событиями. Работа сервиса запускается на вкладке «Мониторинг».",
+            style="Muted.TLabel", wraplength=950, justify="left",
+        ).pack(anchor="w", pady=(2, 12))
+        polling = ttk.LabelFrame(general, text="Обновление списка MR", padding=12)
+        polling.pack(fill="x", pady=(0, 12))
+        ttk.Label(polling, text="Интервал опроса").grid(row=0, column=0, sticky="w")
+        ttk.Spinbox(polling, from_=10, to=86400, textvariable=self.poll_interval_var, width=10).grid(
+            row=0, column=1, sticky="w", padx=(10, 8)
+        )
+        ttk.Label(polling, text="секунд (рекомендуемое значение — 120)", style="Muted.TLabel").grid(
+            row=0, column=2, sticky="w"
+        )
+
+        notifications = ttk.LabelFrame(general, text="Звуковые уведомления по MR AFL", padding=12)
         notifications.pack(fill="x", pady=(0, 12))
         self.notify_afl_stage3_var = tk.BooleanVar(value=self.notify_afl_stage3_initial)
         self.notify_afl_needs_attention_var = tk.BooleanVar(value=self.notify_afl_needs_attention_initial)
         ttk.Checkbutton(
             notifications,
-            text="В MR AFL обнаружен статус 3 (аудит не пройден)",
+            text="Сообщать, когда у MR AFL появляется статус 3 — аудит не пройден",
             variable=self.notify_afl_stage3_var,
-        ).pack(side="left", padx=(0, 24))
+        ).pack(anchor="w", pady=3)
         ttk.Checkbutton(
             notifications,
-            text="MR AFL на статусе 0 готов к переводу в статус 1",
+            text="Сообщать, когда MR AFL готов к переводу из статуса 0 в статус 1",
             variable=self.notify_afl_needs_attention_var,
-        ).pack(side="left")
+        ).pack(anchor="w", pady=3)
         ttk.Label(
             notifications,
-            text="Для статуса 0: Sonar без открытых замечаний и успешный pipeline текущего коммита. Сигнал — один раз при наступлении события.",
-            style="Muted.TLabel",
-        ).pack(anchor="w", pady=(5, 0))
+            text="Для второго события требуются Sonar без открытых замечаний и успешный pipeline текущего коммита. Каждый сигнал звучит один раз при появлении события.",
+            style="Muted.TLabel", wraplength=900, justify="left",
+        ).pack(anchor="w", pady=(6, 0))
 
-        linked_box = ttk.LabelFrame(self.settings_tab, text="Связанный проект заказчика", padding=10)
+        ttk.Label(
+            gitlab,
+            text="Два GitLab-подключения: Аксиома и GitLab заказчика. Значения токенов хранятся в переменных среды Windows и не показываются в окне.",
+            style="Muted.TLabel", wraplength=950, justify="left",
+        ).pack(anchor="w", pady=(2, 12))
+        linked_box = ttk.LabelFrame(gitlab, text="GitLab заказчика и связь с АФЛ", padding=10)
         linked_box.pack(fill="x", pady=(0, 12))
         ttk.Label(
             linked_box,
-            text="Открытые МР с указанной меткой связываются с Аксиомой по AFLT-номеру в ветке/заголовке и заметках.",
-            style="Muted.TLabel",
+            text="Нужен токен с правом чтения API. MR заказчика с указанной меткой связываются с Аксиомой по номеру AFLT.",
+            style="Muted.TLabel", wraplength=900, justify="left",
         ).grid(row=0, column=0, columnspan=6, sticky="w", pady=(0, 6))
         self.linked_vars: dict[str, tk.StringVar] = {}
         linked_fields = [
-            ("name", "Имя"),
+            ("name", "Название"),
             ("source_project_id", "ID проекта Аксиомы"),
-            ("base_url", "GitLab заказчика"),
+            ("base_url", "Адрес GitLab заказчика"),
             ("project_id", "ID проекта заказчика"),
-            ("token_env", "Переменная токена"),
-            ("label", "Ограничивающая метка"),
+            ("token_env", "Имя переменной токена"),
+            ("label", "Метка связи"),
         ]
         for index, (key, label) in enumerate(linked_fields):
             column = (index % 3) * 2
@@ -529,145 +542,180 @@ class MrGuardWindow:
             variable = tk.StringVar(value=self.linked_gitlab_settings.get(key, ""))
             self.linked_vars[key] = variable
             ttk.Entry(linked_box, textvariable=variable, width=32).grid(
-                row=form_row,
-                column=column + 1,
-                sticky="ew",
-                padx=(0, 14),
-                pady=4,
+                row=form_row, column=column + 1, sticky="ew", padx=(0, 14), pady=4
             )
         for column in (1, 3, 5):
             linked_box.columnconfigure(column, weight=1)
 
-        tracker_box = ttk.LabelFrame(self.settings_tab, text="Yandex Tracker", padding=10)
-        tracker_box.pack(fill="x", pady=(0, 12))
-        ttk.Label(
-            tracker_box,
-            text="Для проверки задачи по ключу из ветки нужны OAuth-токен и ID организации. Секрет приложения не хранится в конфигурации.",
-            style="Muted.TLabel",
-        ).grid(row=0, column=0, columnspan=6, sticky="w", pady=(0, 6))
-        self.tracker_vars: dict[str, tk.StringVar] = {}
-        tracker_fields = [
-            ("token_env", "Переменная OAuth-токена"),
-            ("organization_id", "ID организации"),
-            ("organization_header", "Заголовок организации"),
-            ("branch_task_field", "ID поля «Задача ветка» (необязательно)"),
-            ("expected_status", "Ожидаемый статус задачи"),
-            ("atp_field_id", "ID поля «АТП»"),
-            ("release_field_id", "ID поля «Релиз»"),
-            ("release_label_pattern", "Regex номера релиза (capture group)"),
-        ]
-        for index, (key, label) in enumerate(tracker_fields):
-            column = (index % 3) * 2
-            form_row = 1 + index // 3
-            ttk.Label(tracker_box, text=label).grid(row=form_row, column=column, sticky="w", padx=(0, 6), pady=4)
-            variable = tk.StringVar(value=self.tracker_settings.get(key, ""))
-            self.tracker_vars[key] = variable
-            if key == "organization_header":
-                ttk.Combobox(tracker_box, textvariable=variable, values=("X-Org-ID", "X-Cloud-Org-ID"), width=25, state="readonly").grid(
-                    row=form_row, column=column + 1, sticky="ew", padx=(0, 14), pady=4
-                )
-            else:
-                ttk.Entry(tracker_box, textvariable=variable, width=30).grid(
-                    row=form_row, column=column + 1, sticky="ew", padx=(0, 14), pady=4
-                )
-        for column in (1, 3, 5):
-            tracker_box.columnconfigure(column, weight=1)
-        self.tracker_auto_atp_var = tk.BooleanVar(value=self.tracker_auto_atp_initial)
-        self.tracker_auto_release_var = tk.BooleanVar(value=self.tracker_auto_release_initial)
-        ttk.Checkbutton(
-            tracker_box,
-            text="Автоматически заполнять АТП из ветки AFL (kaz-<номер>)",
-            variable=self.tracker_auto_atp_var,
-        ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 2))
-        ttk.Checkbutton(
-            tracker_box,
-            text="После merge AFL ставить релиз = номер последнего AFL-релиза + 1",
-            variable=self.tracker_auto_release_var,
-        ).grid(row=4, column=3, columnspan=3, sticky="w", pady=(6, 2))
-
-        body = ttk.Frame(self.settings_tab)
-        body.pack(fill="both", expand=True)
-        project_panel = ttk.LabelFrame(body, text="Проекты GitLab", padding=10)
+        project_area = ttk.Frame(gitlab)
+        project_area.pack(fill="both", expand=True)
+        project_panel = ttk.LabelFrame(project_area, text="Подключения", padding=10)
         project_panel.pack(side="left", fill="y", padx=(0, 12))
         self.project_list = tk.Listbox(
-            project_panel,
-            width=24,
-            height=20,
-            font=("Segoe UI", 9),
-            background="#ffffff",
-            foreground="#21314a",
-            selectbackground="#3157d5",
-            relief="flat",
-            activestyle="none",
+            project_panel, width=22, height=9, font=("Segoe UI", 9),
+            background="#ffffff", foreground="#21314a", selectbackground="#3157d5",
+            relief="flat", activestyle="none",
         )
         self.project_list.pack(fill="y", expand=True)
         self.project_list.bind("<<ListboxSelect>>", lambda _event: self._select_project())
         project_buttons = ttk.Frame(project_panel)
         project_buttons.pack(fill="x", pady=(8, 0))
-        ttk.Button(project_buttons, text="+ Добавить", command=self._add_project).pack(fill="x", pady=(0, 5))
-        ttk.Button(project_buttons, text="− Удалить", style="Danger.TButton", command=self._remove_project).pack(fill="x")
+        ttk.Button(project_buttons, text="Добавить подключение", command=self._add_project).pack(fill="x", pady=(0, 5))
+        ttk.Button(project_buttons, text="Удалить выбранное", style="Danger.TButton", command=self._remove_project).pack(fill="x")
 
-        editor = ttk.LabelFrame(body, text="Параметры проекта и проверки", padding=12)
+        editor = ttk.LabelFrame(project_area, text="Параметры выбранного подключения", padding=10)
         editor.pack(side="left", fill="both", expand=True)
+        ttk.Label(
+            editor,
+            text="Выберите подключение слева. Для обычной работы достаточно URL, ID проекта и установленного токена.",
+            style="Muted.TLabel", wraplength=700, justify="left",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
         self.project_vars: dict[str, tk.Variable] = {}
         fields = [
             ("name", "Название подключения"),
-            ("base_url", "GitLab URL"),
-            ("project_id", "Project ID или путь"),
+            ("base_url", "Адрес GitLab"),
+            ("project_id", "ID проекта или путь"),
             ("token_env", "Имя переменной токена"),
-            ("ca_bundle", "CA-файл (необязательно)"),
-            ("audit_labels", "Метки запуска проверки (; через точку с запятой)"),
-            ("extension_label", "Метка расширений (без аудита)"),
-            ("failure_label", "Метка при ошибке (статус 3)"),
-            ("display_status_limit", "Показывать до статуса"),
-            ("title_pattern", "Шаблон заголовка (regex)"),
-            ("title_error_message", "Сообщение при ошибке"),
+            ("ca_bundle", "Файл доверенного CA (необязательно)"),
+            ("audit_labels", "Метки запуска аудита (; разделитель)"),
+            ("extension_label", "Метка расширений"),
+            ("failure_label", "Метка при ошибке аудита"),
+            ("display_status_limit", "Показывать MR до статуса"),
+            ("title_pattern", "Правило названия ветки (regex)"),
+            ("title_error_message", "Сообщение при нарушении правила"),
         ]
         for index, (key, label) in enumerate(fields):
-            ttk.Label(editor, text=label).grid(row=index, column=0, sticky="w", pady=5, padx=(0, 10))
-            var = tk.StringVar()
-            self.project_vars[key] = var
-            ttk.Entry(editor, textvariable=var).grid(row=index, column=1, sticky="ew", pady=5)
-        tls_row = len(fields)
+            row = index + 1
+            ttk.Label(editor, text=label).grid(row=row, column=0, sticky="w", pady=4, padx=(0, 10))
+            variable = tk.StringVar()
+            self.project_vars[key] = variable
+            ttk.Entry(editor, textvariable=variable).grid(row=row, column=1, sticky="ew", pady=4)
+        tls_row = len(fields) + 1
         self.verify_tls_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
-            editor,
-            text="Проверять TLS-сертификат (рекомендуется)",
-            variable=self.verify_tls_var,
-        ).grid(row=tls_row, column=1, sticky="w", pady=(8, 2))
+            editor, text="Проверять TLS-сертификат (рекомендуется)", variable=self.verify_tls_var,
+        ).grid(row=tls_row, column=1, sticky="w", pady=(6, 2))
         self.token_status = ttk.Label(editor, text="Токен: не проверен", style="Muted.TLabel")
         self.token_status.grid(row=tls_row + 1, column=1, sticky="w", pady=(4, 0))
         ttk.Label(
             editor,
-            text="Токен не хранится в config.toml. Он читается из переменной окружения или HKCU.",
-            style="Muted.TLabel",
-            wraplength=600,
+            text="Сам токен хранится отдельно в переменной среды пользователя Windows. Имя переменной можно посмотреть здесь; значение задаёт инсталлятор.",
+            style="Muted.TLabel", wraplength=650, justify="left",
         ).grid(row=tls_row + 2, column=1, sticky="w", pady=(4, 0))
         editor.columnconfigure(1, weight=1)
         self.project_vars["token_env"].trace_add("write", lambda *_args: self._refresh_token_status())
 
-    def _build_checks_tab(self) -> None:
-        ttk.Label(self.checks_tab, text="Проверки MR", font=("Segoe UI Semibold", 14)).pack(anchor="w")
         ttk.Label(
-            self.checks_tab,
-            text="Выбранные проверки запускаются автоматически для MR Аксиомы с настроенной меткой аудита. "
-                 "Для отдельного MR используйте контекстное меню левой таблицы Аксиомы.",
-            style="Muted.TLabel", wraplength=1050,
-        ).pack(anchor="w", pady=(6, 16))
-        checks = ttk.LabelFrame(self.checks_tab, text="Включённые правила", padding=12)
-        checks.pack(fill="x", anchor="n")
-        for key, label in CHECK_OPTIONS:
-            variable = tk.BooleanVar(value=self.check_initial_values.get(key, False))
-            self.check_vars[key] = variable
-            ttk.Checkbutton(checks, text=label, variable=variable).pack(anchor="w", pady=4)
+            tracker,
+            text="Эти настройки нужны для открытия карточек и команд обновления задач. OAuth-токен задаёт инсталлятор; его значение здесь не хранится.",
+            style="Muted.TLabel", wraplength=950, justify="left",
+        ).pack(anchor="w", pady=(2, 12))
+        tracker_access = ttk.LabelFrame(tracker, text="Доступ к организации", padding=12)
+        tracker_access.pack(fill="x", pady=(0, 12))
+        self.tracker_vars: dict[str, tk.StringVar] = {}
+        tracker_access_fields = [
+            ("token_env", "Имя переменной OAuth-токена"),
+            ("organization_id", "ID организации Yandex Tracker"),
+            ("organization_header", "Тип заголовка организации"),
+        ]
+        for index, (key, label) in enumerate(tracker_access_fields):
+            ttk.Label(tracker_access, text=label).grid(row=index, column=0, sticky="w", padx=(0, 10), pady=5)
+            variable = tk.StringVar(value=self.tracker_settings.get(key, ""))
+            self.tracker_vars[key] = variable
+            if key == "organization_header":
+                ttk.Combobox(
+                    tracker_access, textvariable=variable, values=("X-Org-ID", "X-Cloud-Org-ID"),
+                    width=28, state="readonly",
+                ).grid(row=index, column=1, sticky="w", pady=5)
+            else:
+                ttk.Entry(tracker_access, textvariable=variable, width=48).grid(row=index, column=1, sticky="ew", pady=5)
+        tracker_access.columnconfigure(1, weight=1)
         ttk.Label(
-            self.checks_tab,
-            text="Результат показывается значком в первой колонке MR. Проверка Tracker читает задачу по ключу из имени ветки.",
-            style="Muted.TLabel", wraplength=1050,
-        ).pack(anchor="w", pady=(14, 8))
-        ttk.Button(
-            self.checks_tab, text="Сохранить проверки", style="Accent.TButton", command=self.save_settings
-        ).pack(anchor="w")
+            tracker_access,
+            text="ID организации выдаёт администратор Yandex Tracker. Тип заголовка обычно X-Org-ID; при облачной организации используйте X-Cloud-Org-ID.",
+            style="Muted.TLabel", wraplength=900, justify="left",
+        ).grid(row=len(tracker_access_fields), column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        tracker_automation = ttk.LabelFrame(tracker, text="Поля задач и автоматизация", padding=12)
+        tracker_automation.pack(fill="x", pady=(0, 12))
+        ttk.Label(
+            tracker_automation,
+            text="Эти значения уже заполнены для проекта. Меняйте их только по данным администратора Tracker.",
+            style="Muted.TLabel", wraplength=900, justify="left",
+        ).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
+        tracker_fields = [
+            ("branch_task_field", "ID поля «Задача ветка» (необязательно)"),
+            ("expected_status", "Статус для автоматической проверки"),
+            ("atp_field_id", "ID поля «АТП»"),
+            ("release_field_id", "ID поля «Релиз»"),
+            ("release_label_pattern", "Правило номера релиза (regex)"),
+        ]
+        for index, (key, label) in enumerate(tracker_fields):
+            row = 1 + index // 2
+            column = (index % 2) * 2
+            ttk.Label(tracker_automation, text=label).grid(row=row, column=column, sticky="w", padx=(0, 6), pady=5)
+            variable = tk.StringVar(value=self.tracker_settings.get(key, ""))
+            self.tracker_vars[key] = variable
+            ttk.Entry(tracker_automation, textvariable=variable, width=32).grid(
+                row=row, column=column + 1, sticky="ew", padx=(0, 14), pady=5
+            )
+        for column in (1, 3):
+            tracker_automation.columnconfigure(column, weight=1)
+        self.tracker_auto_atp_var = tk.BooleanVar(value=self.tracker_auto_atp_initial)
+        self.tracker_auto_release_var = tk.BooleanVar(value=self.tracker_auto_release_initial)
+        ttk.Checkbutton(
+            tracker_automation,
+            text="Автоматически заполнять АТП из ветки AFL (kaz-<номер>)",
+            variable=self.tracker_auto_atp_var,
+        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 2))
+        ttk.Checkbutton(
+            tracker_automation,
+            text="После merge AFL заполнять целевой релиз",
+            variable=self.tracker_auto_release_var,
+        ).grid(row=5, column=0, columnspan=4, sticky="w", pady=2)
+        ttk.Label(
+            tracker_automation,
+            text="Автоматизация по умолчанию выключена. При включении приложение может менять поля задач по результатам MR.",
+            style="Muted.TLabel", wraplength=900, justify="left",
+        ).grid(row=6, column=0, columnspan=4, sticky="w", pady=(6, 0))
+
+        ttk.Label(
+            advanced,
+            text="Обычно эти значения менять не нужно. Они определяют расположение локальных данных и подробность журнала.",
+            style="Muted.TLabel", wraplength=950, justify="left",
+        ).pack(anchor="w", pady=(2, 12))
+        general = ttk.LabelFrame(advanced, text="Локальные данные", padding=12)
+        general.pack(fill="x", pady=(0, 12))
+        ttk.Label(general, text="Файл состояния SQLite").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=5)
+        ttk.Entry(general, textvariable=self.database_var, width=70).grid(row=0, column=1, sticky="ew", pady=5)
+        ttk.Label(general, text="Уровень журнала").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=5)
+        ttk.Combobox(
+            general, textvariable=self.log_level_var, values=("INFO", "WARNING", "ERROR", "DEBUG"),
+            width=14, state="readonly",
+        ).grid(row=1, column=1, sticky="w", pady=5)
+        general.columnconfigure(1, weight=1)
+
+    def _settings_page(self, notebook: ttk.Notebook, title: str) -> ttk.Frame:
+        page = ttk.Frame(notebook)
+        notebook.add(page, text=f"  {title}  ")
+        outer = ttk.Frame(page)
+        outer.pack(fill="both", expand=True)
+        canvas = tk.Canvas(outer, background="#f2f5f9", highlightthickness=0)
+        scrollbar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        content = ttk.Frame(canvas)
+        window = canvas.create_window((0, 0), window=content, anchor="nw")
+        content.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
+
+        def scroll_with_mouse(event: tk.Event[Any]) -> None:
+            if str(event.widget).startswith(str(content)):
+                canvas.yview_scroll(int(-event.delta / 120), "units")
+
+        canvas.bind_all("<MouseWheel>", scroll_with_mouse, add="+")
+        return content
 
     def _refresh_project_list(self) -> None:
         self.project_list.delete(0, tk.END)
@@ -919,12 +967,6 @@ class MrGuardWindow:
             )
             self.notebook.select(self.settings_tab)
             return
-        if self.apply_var.get() and not messagebox.askyesno(
-            "Подтвердите действия",
-            "Сервис сможет снимать/добавлять метки и оставлять комментарии в MR. Продолжить?",
-            parent=self.root,
-        ):
-            return
         try:
             config = load_config(self.config_path)
         except Exception as error:
@@ -937,13 +979,12 @@ class MrGuardWindow:
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self.save_button.configure(state="disabled")
-        self.apply_check.configure(state="disabled")
         self._set_status("ЗАПУСК", "#3157d5")
         self.progress_title.configure(text="Подключение к GitLab…")
         self.progress_detail.configure(text="Инициализация")
         self.worker = threading.Thread(
             target=self._worker_loop,
-            args=(config, once, self.apply_var.get()),
+            args=(config, once, False),
             daemon=True,
             name="mr-guard-poller",
         )
@@ -1325,7 +1366,6 @@ class MrGuardWindow:
                 self.stop_button.configure(state="disabled")
                 self.check_button.configure(state="normal")
                 self.save_button.configure(state="normal")
-                self.apply_check.configure(state="normal")
                 if self.progress_title.cget("text") != "Цикл опроса завершён":
                     self.progress_title.configure(text="Сервис остановлен")
         elif name == "worker_error":
@@ -1868,6 +1908,19 @@ class MrGuardWindow:
         self.review_log.pack(side="left", fill="both", expand=True)
         log_scroll.pack(side="right", fill="y")
         self.review_report = tk.Text(report_tab, wrap="word", state="disabled", font=("Segoe UI", 9))
+        self.review_report.tag_configure(
+            "publish_heading", foreground="#76243b", font=("Segoe UI Semibold", 10, "bold")
+        )
+        self.review_report.tag_configure(
+            "publish_note", foreground="#76243b", font=("Segoe UI", 9)
+        )
+        self.review_report.tag_configure(
+            "publish_none", foreground="#2e6b45", font=("Segoe UI Semibold", 10, "bold")
+        )
+        self.review_report.tag_configure(
+            "publish_blocked", foreground="#76243b", font=("Segoe UI Semibold", 10, "bold")
+        )
+        self.review_report.tag_configure("report_body", foreground="#1f2a3d")
         report_scroll = ttk.Scrollbar(report_tab, orient="vertical", command=self.review_report.yview)
         self.review_report.configure(yscrollcommand=report_scroll.set)
         self.review_report.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(4, 8))
@@ -2206,13 +2259,9 @@ class MrGuardWindow:
             except tk.TclError:
                 pass
         report = str(payload.get("report", ""))
-        if report and self.review_report is not None:
-            try:
-                self.review_report.configure(state="normal")
-                self.review_report.insert("1.0", report)
-                self.review_report.configure(state="disabled")
-            except tk.TclError:
-                pass
+        self.review_annotations_path = str(payload.get("annotations_path", ""))
+        publish_allowed = payload.get("return_code") == 0 and not payload.get("cancelled")
+        self._render_review_report(report, allow=publish_allowed)
         if self.review_tabs is not None and self.review_report_tab is not None:
             try:
                 self.review_tabs.select(self.review_report_tab)
@@ -2221,10 +2270,80 @@ class MrGuardWindow:
         report_path = str(payload.get("report_path", ""))
         if report_path:
             self._append_review_log(f"Полный отчет сохранен: {report_path}")
-        self.review_annotations_path = str(payload.get("annotations_path", ""))
         self._refresh_annotation_publish_action(
-            allow=payload.get("return_code") == 0 and not payload.get("cancelled")
+            allow=publish_allowed
         )
+
+    def _render_review_report(self, report: str, allow: bool) -> None:
+        widget = self.review_report
+        if widget is None:
+            return
+        try:
+            inline_notes, general_notes, blocked_count, error = self._read_review_annotations(
+                self.review_annotations_path
+            )
+            widget.configure(state="normal")
+            widget.delete("1.0", "end")
+            if not allow:
+                widget.insert(
+                    "end",
+                    "В GitLab не будет отправлено ни одного замечания: ревью завершилось с ошибкой или было остановлено.\n",
+                    "publish_blocked",
+                )
+            elif error:
+                widget.insert("end", f"Не удалось подготовить публикацию: {error}\n", "publish_blocked")
+            elif blocked_count:
+                widget.insert(
+                    "end",
+                    f"Спорные замечания ({blocked_count}) не будут отправлены из-за расхождения параметров правил.\n",
+                    "publish_blocked",
+                )
+            if not inline_notes and not general_notes and not blocked_count:
+                widget.insert("end", "В GitLab не будет отправлено новых замечаний.\n", "publish_none")
+            elif inline_notes or general_notes:
+                widget.insert(
+                    "end",
+                    f"К публикации в GitLab: {len(inline_notes) + len(general_notes)} замечаний "
+                    f"({len(inline_notes)} inline, {len(general_notes)} общих).\n",
+                    "publish_heading",
+                )
+                if inline_notes:
+                    widget.insert("end", "\nInline-замечания:\n", "publish_heading")
+                    for index, note in enumerate(inline_notes, start=1):
+                        position = note.get("position") or {}
+                        line = position.get("new_line", position.get("old_line", note.get("line", "?")))
+                        file_path = str(note.get("file", ""))
+                        severity = str(note.get("severity", "INFO")).upper()
+                        rule = str(note.get("rule", ""))
+                        body = str(note.get("body", "")).strip()
+                        widget.insert(
+                            "end",
+                            f"{index}. [{severity}] {rule} — {file_path}:{line}\n",
+                            "publish_note",
+                        )
+                        if body:
+                            indented_body = body.replace("\r", "").replace("\n", "\n   ")
+                            widget.insert("end", f"   {indented_body}\n", "publish_note")
+                if general_notes:
+                    widget.insert("end", "\nОбщие замечания к MR:\n", "publish_heading")
+                    for index, note in enumerate(general_notes, start=1):
+                        severity = str(note.get("severity", "INFO")).upper()
+                        rule = str(note.get("rule", ""))
+                        file_path = str(note.get("file", ""))
+                        line = note.get("line")
+                        location = f"{file_path}:{line}" if file_path and line else file_path
+                        body = str(note.get("body", "")).strip()
+                        suffix = f" — {location}" if location else ""
+                        widget.insert("end", f"{index}. [{severity}] {rule}{suffix}\n", "publish_note")
+                        if body:
+                            indented_body = body.replace("\r", "").replace("\n", "\n   ")
+                            widget.insert("end", f"   {indented_body}\n", "publish_note")
+            if report:
+                widget.insert("end", "\n" + "─" * 72 + "\n\n", "report_body")
+                widget.insert("end", report, "report_body")
+            widget.configure(state="disabled")
+        except tk.TclError:
+            pass
 
     @staticmethod
     def _read_review_annotations(
@@ -2280,15 +2399,16 @@ class MrGuardWindow:
         elif error:
             self.review_annotation_upload_button.configure(state="disabled")
             self.review_annotation_status.configure(text=error)
+        elif inline_notes or general_notes:
+            self.review_annotation_upload_button.configure(state="normal")
+            blocked_suffix = f" Исключено спорных: {blocked_count}." if blocked_count else ""
+            self.review_annotation_status.configure(
+                text=f"К публикации: {len(inline_notes)} inline и {len(general_notes)} общих замечаний.{blocked_suffix}"
+            )
         elif blocked_count:
             self.review_annotation_upload_button.configure(state="disabled")
             self.review_annotation_status.configure(
-                text=f"Есть {blocked_count} замечаний, заблокированных сверкой правил; пересоздайте отчет."
-            )
-        elif inline_notes or general_notes:
-            self.review_annotation_upload_button.configure(state="normal")
-            self.review_annotation_status.configure(
-                text=f"К публикации: {len(inline_notes)} inline и {len(general_notes)} общих замечаний."
+                text=f"Нет безопасных замечаний для публикации. Исключено спорных: {blocked_count}."
             )
         else:
             self.review_annotation_upload_button.configure(state="disabled")
@@ -2298,9 +2418,9 @@ class MrGuardWindow:
         if self.review_thread and self.review_thread.is_alive():
             return
         inline_notes, general_notes, blocked_count, error = self._read_review_annotations(self.review_annotations_path)
-        if error or (not inline_notes and not general_notes) or blocked_count:
+        if error or (not inline_notes and not general_notes):
             if blocked_count and not error:
-                error = f"{blocked_count} замечаний заблокированы из-за расхождения параметров правил. Перезапустите ревью после сверки настроек."
+                error = f"Нет безопасных замечаний для публикации. {blocked_count} спорных замечаний исключены из-за расхождения параметров правил."
             messagebox.showinfo(
                 "Замечания MR",
                 error or "В отчете нет замечаний для публикации.",
@@ -2322,38 +2442,32 @@ class MrGuardWindow:
             messagebox.showerror("Публикация замечаний", "Не найден PowerShell 7 (pwsh).", parent=self.review_dialog)
             return
 
-        preview = []
         notes = [("inline", note) for note in inline_notes] + [("общий", note) for note in general_notes]
-        for label in ("inline", "общий"):
-            group = [(kind, note) for kind, note in notes if kind == label]
-            if not group:
-                continue
-            preview.append(f"{label.capitalize()} замечания:")
-            for index, (_kind, note) in enumerate(group[:5], start=1):
-                if label == "inline":
-                    position = note["position"]
-                    line = position.get("new_line", position.get("old_line"))
-                else:
-                    line = note.get("line")
-                location = f"{note.get('file', '')}:{line}" if note.get("file") and line else "МР целиком"
-                preview.append(f"{index}. [{note.get('severity', 'INFO')}] {note.get('rule', '')} — {location}")
-                first_body_line = next((part.strip() for part in str(note.get("body", "")).splitlines() if part.strip()), "")
-                if first_body_line:
-                    preview.append(f"   {first_body_line}")
-            if len(group) > 5:
-                preview.append(f"…и ещё {len(group) - 5}.")
         export = json.loads(Path(self.review_annotations_path).read_text(encoding="utf-8-sig"))
         mr_match = re.search(r"/merge_requests/(\d+)", str(export["mergeRequest"]["url"]))
         mr_number = mr_match.group(1) if mr_match else "?"
-        if not messagebox.askyesno(
-            "Опубликовать замечания в MR",
-            f"Будут созданы {len(inline_notes)} inline и {len(general_notes)} общих обсуждений в MR !{mr_number}.\n"
-            "Общие замечания будут отдельными Markdown-комментариями с правилом, объектом, файлом и строкой.\n"
-            "Повторно опубликованные замечания загрузчик пропустит.\n\n"
-            + "\n".join(preview)
-            + "\n\nОпубликовать?",
-            parent=self.review_dialog,
-        ):
+        selected = self._choose_annotations_for_upload(notes, blocked_count, mr_number)
+        if selected is None:
+            return
+        if not selected:
+            messagebox.showinfo("Публикация замечаний", "Не выбрано ни одного замечания.", parent=self.review_dialog)
+            return
+
+        selected_export = dict(export)
+        selected_export["diffNotes"] = [note for kind, note in selected if kind == "inline"]
+        selected_export["mrNotes"] = [note for kind, note in selected if kind == "общий"]
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", suffix=".json", prefix="axioma-mr-publish-", delete=False
+            ) as selected_file:
+                json.dump(selected_export, selected_file, ensure_ascii=False, indent=2)
+                selected_annotations_path = selected_file.name
+        except (OSError, TypeError, ValueError) as error:
+            messagebox.showerror(
+                "Публикация замечаний",
+                f"Не удалось подготовить выбранные замечания для загрузки:\n{error}",
+                parent=self.review_dialog,
+            )
             return
 
         self.review_cancel.clear()
@@ -2371,13 +2485,132 @@ class MrGuardWindow:
             self.review_stop_button.configure(state="normal", text="Отменить публикацию", command=self._cancel_full_review)
         self.review_thread = threading.Thread(
             target=self._annotation_upload_worker,
-            args=(str(script_path), powershell, self.review_annotations_path),
+            args=(str(script_path), powershell, selected_annotations_path, True),
             daemon=True,
             name="axioma-mr-annotation-uploader",
         )
         self.review_thread.start()
 
-    def _annotation_upload_worker(self, script_path: str, powershell: str, annotations_path: str) -> None:
+    def _choose_annotations_for_upload(
+        self,
+        notes: list[tuple[str, dict[str, Any]]],
+        blocked_count: int,
+        mr_number: str,
+    ) -> list[tuple[str, dict[str, Any]]] | None:
+        dialog = tk.Toplevel(self.review_dialog)
+        dialog.title(f"Выбор замечаний для публикации — MR !{mr_number}")
+        dialog.geometry("900x700")
+        dialog.minsize(680, 420)
+        dialog.transient(self.review_dialog)
+        dialog.grab_set()
+
+        ttk.Label(
+            dialog,
+            text=f"Отметьте замечания для публикации в MR !{mr_number}. Все доступные замечания включены.",
+            wraplength=850,
+        ).pack(anchor="w", padx=14, pady=(12, 4))
+        note_count = tk.StringVar()
+        if blocked_count:
+            ttk.Label(
+                dialog,
+                text=f"Спорные замечания: {blocked_count}. Они исключены из списка и не будут опубликованы.",
+                foreground="#76243b",
+                wraplength=850,
+            ).pack(anchor="w", padx=14, pady=(0, 6))
+        ttk.Label(dialog, textvariable=note_count).pack(anchor="w", padx=14, pady=(0, 5))
+
+        list_host = ttk.Frame(dialog)
+        list_host.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        canvas = tk.Canvas(list_host, highlightthickness=0, borderwidth=0)
+        scrollbar = ttk.Scrollbar(list_host, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        rows = ttk.Frame(canvas)
+        window_id = canvas.create_window((0, 0), window=rows, anchor="nw")
+        rows.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
+        detail_labels: list[ttk.Label] = []
+
+        def resize_rows(event: tk.Event) -> None:
+            canvas.itemconfigure(window_id, width=event.width)
+            wraplength = max(360, event.width - 54)
+            for label in detail_labels:
+                label.configure(wraplength=wraplength)
+
+        def scroll_list(event: tk.Event) -> str:
+            canvas.yview_scroll(int(-event.delta / 120), "units")
+            return "break"
+
+        canvas.bind("<Configure>", resize_rows)
+        canvas.bind("<MouseWheel>", scroll_list)
+        rows.bind("<MouseWheel>", scroll_list)
+
+        selected_vars: list[tk.BooleanVar] = []
+        for index, (kind, note) in enumerate(notes):
+            card = ttk.Frame(rows, padding=(8, 6))
+            card.pack(fill="x", padx=4, pady=3)
+            card.bind("<MouseWheel>", scroll_list)
+            position = note.get("position") or {}
+            line = position.get("new_line", position.get("old_line")) if kind == "inline" else note.get("line")
+            location = f"{note.get('file', '')}:{line}" if note.get("file") and line else "МР целиком"
+            diff_scope = "В diff" if kind == "inline" else "Вне diff"
+            variable = tk.BooleanVar(value=True)
+            selected_vars.append(variable)
+            check = ttk.Checkbutton(
+                card,
+                text=f"{index + 1}. {diff_scope} · {kind.capitalize()} · [{str(note.get('severity', 'INFO')).upper()}] {note.get('rule', '')}",
+                variable=variable,
+            )
+            check.pack(anchor="w")
+            check.bind("<MouseWheel>", scroll_list)
+            location_label = ttk.Label(card, text=location, wraplength=820, justify="left")
+            location_label.pack(anchor="w", padx=(24, 4), pady=(2, 0))
+            location_label.bind("<MouseWheel>", scroll_list)
+            detail_labels.append(location_label)
+            body = str(note.get("body", "")).strip()
+            if body:
+                body_label = ttk.Label(card, text=body, wraplength=820, justify="left")
+                body_label.pack(anchor="w", padx=(24, 4), pady=(2, 0))
+                body_label.bind("<MouseWheel>", scroll_list)
+                detail_labels.append(body_label)
+            ttk.Separator(rows, orient="horizontal").pack(fill="x", padx=4)
+
+        def update_count() -> None:
+            count = sum(variable.get() for variable in selected_vars)
+            note_count.set(f"Выбрано: {count} из {len(notes)}")
+            publish_button.configure(text=f"Опубликовать выбранные ({count})", state="normal" if count else "disabled")
+
+        result: dict[str, Any] = {"selected": None}
+        footer = ttk.Frame(dialog, padding=(12, 0, 12, 12))
+        footer.pack(fill="x")
+        selection_tools = ttk.Frame(footer)
+        selection_tools.pack(side="left")
+
+        def set_all(value: bool) -> None:
+            for variable in selected_vars:
+                variable.set(value)
+            update_count()
+
+        ttk.Button(selection_tools, text="Выбрать все", command=lambda: set_all(True)).pack(side="left")
+        ttk.Button(selection_tools, text="Снять все", command=lambda: set_all(False)).pack(side="left", padx=(6, 0))
+        ttk.Button(footer, text="Отмена", command=dialog.destroy).pack(side="right")
+
+        def accept() -> None:
+            result["selected"] = [item for item, variable in zip(notes, selected_vars) if variable.get()]
+            dialog.destroy()
+
+        publish_button = ttk.Button(footer, text="Опубликовать выбранные", command=accept)
+        publish_button.pack(side="right", padx=(0, 8))
+        for variable in selected_vars:
+            variable.trace_add("write", lambda *_args: update_count())
+        update_count()
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.wait_window()
+        return result["selected"]
+
+    def _annotation_upload_worker(
+        self, script_path: str, powershell: str, annotations_path: str, cleanup_annotations: bool = False
+    ) -> None:
         process: subprocess.Popen[str] | None = None
         output_lines: list[str] = []
         try:
@@ -2447,6 +2680,12 @@ class MrGuardWindow:
                 "return_code": -1, "cancelled": self.review_cancel.is_set(),
                 "error": str(error), "lines": output_lines,
             }))
+        finally:
+            if cleanup_annotations:
+                try:
+                    Path(annotations_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def _finish_annotation_publish(self, payload: dict[str, Any]) -> None:
         return_code = int(payload.get("return_code", -1))
@@ -2884,15 +3123,6 @@ class MrGuardWindow:
                 label="Запустить ревью",
                 command=lambda selected=row_id: self._start_full_review(selected),
             )
-            menu.add_command(
-                label="Проверить этот MR",
-                command=lambda selected=row_id: self._start_check_job([selected]),
-            )
-            if (row_id, str(axioma_mr.get("sha", ""))) in self.check_statuses:
-                menu.add_command(
-                    label="Результаты проверок",
-                    command=lambda selected=row_id: self._show_check_results(selected),
-                )
         if afl_mr and afl_mr.get("sonar_issues_url"):
             menu.add_command(
                 label="Открыть замечания SonarQube",

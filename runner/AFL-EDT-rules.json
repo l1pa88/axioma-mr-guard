@@ -1,0 +1,1890 @@
+{
+  "profile": "AFL with EDT",
+  "profileKey": "AY8b80sjbzqyBH-88Vwa",
+  "profileExportSha256": "99E70CE6AED6FB98777768B7C5BDAA172BABE311FAD72F8C559A4E9AC8102A1C",
+  "catalogUrl": "https://raw.githubusercontent.com/bia-technologies/edt_ripper/develop/custom-rules.json",
+  "ruleCount": 209,
+  "rules": [
+    {
+      "sonarKey": "edt-rules:EDT-10",
+      "ruleKey": "EDT-10",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Для объекта определен ручной порядок подсистем, но подсистема отсутствует в порядке подсистем",
+      "name": "Для объекта определен ручной порядок подсистем, но подсистема отсутствует в порядке подсистем",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-100",
+      "ruleKey": "EDT-100",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:common-module-name-client-server",
+      "name": "Клиент-серверный общий модуль должен оканчиваться на суффикс",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-101",
+      "ruleKey": "EDT-101",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Duplicate column name",
+      "name": "Duplicate column name",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-102",
+      "ruleKey": "EDT-102",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Duplicate content",
+      "name": "Duplicate content",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-103",
+      "ruleKey": "EDT-103",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Illegal ShortCut",
+      "name": "Illegal ShortCut",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-104",
+      "ruleKey": "EDT-104",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Данный модуль может содержать только процедуры и функции",
+      "name": "Данный модуль может содержать только процедуры и функции",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-105",
+      "ruleKey": "EDT-105",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Недостаточное число параметров для типа(ов)",
+      "name": "Недостаточное число параметров для типа(ов)",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-106",
+      "ruleKey": "EDT-106",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Неизвестный оператор",
+      "name": "Неизвестный оператор",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-107",
+      "ruleKey": "EDT-107",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Некорректное значение свойства. Указан нумератор. Свойства документа должны совпадать с соответствующими свойствами нумератора.",
+      "name": "Некорректное значение свойства. Указан нумератор. Свойства документа должны совпадать с соответствующими свойствами нумератора.",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-108",
+      "ruleKey": "EDT-108",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Некорректное значение свойства реквизита. Тип использования реквизита противоречит выбранному типу иерархии",
+      "name": "Некорректное значение свойства реквизита. Тип использования реквизита противоречит выбранному типу иерархии",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-109",
+      "ruleKey": "EDT-109",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Оператор может использоваться только внутри процедур и функций",
+      "name": "Оператор может использоваться только внутри процедур и функций",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-11",
+      "ruleKey": "EDT-11",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:mdo-scheduled-job-description",
+      "name": "Задано наименование предопределенного регламентного задания",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-110",
+      "ruleKey": "EDT-110",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Процедура вызывается как функция",
+      "name": "Процедура вызывается как функция",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-111",
+      "ruleKey": "EDT-111",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Синтаксическая ошибка. Неверная лексема - ожидается",
+      "name": "Синтаксическая ошибка. Неверная лексема - ожидается",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-112",
+      "ruleKey": "EDT-112",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Синтаксическая ошибка. Неверный ввод - ожидается",
+      "name": "Синтаксическая ошибка. Неверный ввод - ожидается",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-113",
+      "ruleKey": "EDT-113",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Указанный обработчик события не существует",
+      "name": "Указанный обработчик события не существует",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-114",
+      "ruleKey": "EDT-114",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Встроенная функция может быть использована только в выражении.",
+      "name": "Встроенная функция может быть использована только в выражении.",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-115",
+      "ruleKey": "EDT-115",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Ошибочный порядок грамматических элементов",
+      "name": "Ошибочный порядок грамматических элементов",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-116",
+      "ruleKey": "EDT-116",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Синтаксическая ошибка. Неверный ввод",
+      "name": "Синтаксическая ошибка. Неверный ввод",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-117",
+      "ruleKey": "EDT-117",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Тип не определен",
+      "name": "Тип не определен",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-118",
+      "ruleKey": "EDT-118",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Синтаксическая ошибка. Неизвестная лексема",
+      "name": "Синтаксическая ошибка. Неизвестная лексема",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-119",
+      "ruleKey": "EDT-119",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Неизвестный тип",
+      "name": "Неизвестный тип",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-12",
+      "ruleKey": "EDT-12",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:use-non-recommended-method",
+      "name": "Используется не рекомендуемый метод",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-120",
+      "ruleKey": "EDT-120",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Некорректное значение свойства. Длина наименования превышает максимальную",
+      "name": "Некорректное значение свойства. Длина наименования превышает максимальную",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-121",
+      "ruleKey": "EDT-121",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Некорректное значение свойства. Неразделенный объект метаданных участвует в разделенном плане обмена. Oбъект метаданных входит в план обмена, разделяет план обмена но не разделяет объект метаданных",
+      "name": "Некорректное значение свойства. Неразделенный объект метаданных участвует в разделенном плане обмена. Oбъект метаданных входит в план обмена, разделяет план обмена но не разделяет объект метаданных",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-122",
+      "ruleKey": "EDT-122",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Указано одинаковое имя для ресурса и измерения",
+      "name": "Указано одинаковое имя для ресурса и измерения",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-123",
+      "ruleKey": "EDT-123",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Функция имеет запись карты в индексе 1 с ключом, который сталкивается с ключом записи карты в индексе 0",
+      "name": "Функция имеет запись карты в индексе 1 с ключом, который сталкивается с ключом записи карты в индексе 0",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-124",
+      "ruleKey": "EDT-124",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Синтаксическая ошибка. Пропущена лексема",
+      "name": "Синтаксическая ошибка. Пропущена лексема",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-125",
+      "ruleKey": "EDT-125",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Указано одинаковое имя для реквизита и табличной части",
+      "name": "Указано одинаковое имя для реквизита и табличной части",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-126",
+      "ruleKey": "EDT-126",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Некорректное значение свойства. Указано неверное поле для ввода по строке",
+      "name": "Некорректное значение свойства. Указано неверное поле для ввода по строке",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-127",
+      "ruleKey": "EDT-127",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:md-list-object-presentation",
+      "name": "Не заполнено ни представление объекта, ни представление списка",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-128",
+      "ruleKey": "EDT-128",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:common-module-name-server-call",
+      "name": "Общий модуль должен именоваться с постфиксом ВызовСервера",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-129",
+      "ruleKey": "EDT-129",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-administration",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-13",
+      "ruleKey": "EDT-13",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:using-isinrole",
+      "name": "Используйте функцию вместо",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-130",
+      "ruleKey": "EDT-130",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-data-administration",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-131",
+      "ruleKey": "EDT-131",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-update-database-configuration",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-132",
+      "ruleKey": "EDT-132",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:common-module-type",
+      "name": "Общий модуль для типа имеет некорректне настройки",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-133",
+      "ruleKey": "EDT-133",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Процедура не может возвращать значение",
+      "name": "Процедура не может возвращать значение",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-134",
+      "ruleKey": "EDT-134",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Синтаксическая ошибка. Пропущена лексематн_ДокументВводОстатковВнеоборотныхАктивов2_4Модификация.ФормаРедактированияСтрокиОСПриСозданииНаСервере",
+      "name": "Синтаксическая ошибка. Пропущена лексематн_ДокументВводОстатковВнеоборотныхАктивов2_4Модификация.ФормаРедактированияСтрокиОСПриСозданииНаСервере",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-135",
+      "ruleKey": "EDT-135",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Окружение для метода не установленно",
+      "name": "Окружение для метода не установленно",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-136",
+      "ruleKey": "EDT-136",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-field-in-description-suggestion",
+      "name": "Возможно Поле указано в описании",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-137",
+      "ruleKey": "EDT-137",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-parameter-in-description-suggestion",
+      "name": "Возможно параметр метода указан в описании",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-138",
+      "ruleKey": "EDT-138",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-return-section-type",
+      "name": "Возвращаемый тип не известен",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-139",
+      "ruleKey": "EDT-139",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-field-name",
+      "name": "Имя поля является некорректным",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-14",
+      "ruleKey": "EDT-14",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:structure-consructor-too-many-keys",
+      "name": "Конструктор структуры содержит более чем 5 ключей",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-140",
+      "ruleKey": "EDT-140",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:method-too-many-params",
+      "name": "Метод содержит более чем 3 параметров со значением по умолчанию",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-141",
+      "ruleKey": "EDT-141",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:md-standard-attribute-synonym-empty",
+      "name": "Не задан синоним у стандартного реквизита",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-142",
+      "ruleKey": "EDT-142",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-type",
+      "name": "Неизвестный тип указан в документирующем комментарии",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-143",
+      "ruleKey": "EDT-143",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-region-empty",
+      "name": "Область пустая",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-144",
+      "ruleKey": "EDT-144",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:common-module-name-server-call-cached",
+      "name": "Общий модуль должен именоваться с постфиксом ВызовСервераПовтИсп",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-145",
+      "ruleKey": "EDT-145",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:common-module-name-client-cached",
+      "name": "Общий модуль должен именоваться с постфиксом КлиентПовтИсп",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-146",
+      "ruleKey": "EDT-146",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:common-module-name-cached",
+      "name": "Общий модуль должен именоваться с постфиксом ПовтИсп",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-147",
+      "ruleKey": "EDT-147",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-field-type",
+      "name": "Поле не имеет определения типа",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-148",
+      "ruleKey": "EDT-148",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-complex-type-with-link",
+      "name": "Поле использует объявление сложного типа вместо ссылки на тип",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-149",
+      "ruleKey": "EDT-149",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-collection-item-type",
+      "name": "Тип коллекции должен содержать тип элемента коллекции",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-15",
+      "ruleKey": "EDT-15",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Менеджер записи не может быть использован для регистра с режимом записи",
+      "name": "Менеджер записи не может быть использован для регистра с режимом записи",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-150",
+      "ruleKey": "EDT-150",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Неизвестная директива компиляции",
+      "name": "Неизвестная директива компиляции",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-151",
+      "ruleKey": "EDT-151",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Некорректное значение свойства. Имя события должно быть задано",
+      "name": "Некорректное значение свойства. Имя события должно быть задано",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-152",
+      "ruleKey": "EDT-152",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-active-users",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-153",
+      "ruleKey": "EDT-153",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Unsupported button type",
+      "name": "Unsupported button type",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-154",
+      "ruleKey": "EDT-154",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-structure-event-regions",
+      "name": "В области следует размещать только обработчики событий",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-155",
+      "ruleKey": "EDT-155",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:subsystem-synonym-too-long",
+      "name": "Длина синонима раздела превышает 35 символов для языка ru",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-156",
+      "ruleKey": "EDT-156",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-self-reference",
+      "name": "Избыточное обращение внутри модуля через псевдоним",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-157",
+      "ruleKey": "EDT-157",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:manager-module-named-self-reference",
+      "name": "Избыточное обращение по собственному имени",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-158",
+      "ruleKey": "EDT-158",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:common-module-named-self-reference",
+      "name": "Избыточное обращение по собственному имени",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-159",
+      "ruleKey": "EDT-159",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-structure-init-code-in-region",
+      "name": "Код инициализации следует расположить в области Инициализация",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-16",
+      "ruleKey": "EDT-16",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:lock-out-of-try",
+      "name": "Метод Заблокировать() вне блока Попытка-Исключение",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-160",
+      "ruleKey": "EDT-160",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-structure-form-event-regions",
+      "name": "Метод не следует размещать в области",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-161",
+      "ruleKey": "EDT-161",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.ql:ql-constants-in-binary-operation",
+      "name": "Не допускается использование бинарных операций с константами в запросах (Строка 103",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-162",
+      "ruleKey": "EDT-162",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.form:form-dynamic-list-item-title",
+      "name": "Не заполнен заголовок поля динамического списка",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-163",
+      "ruleKey": "EDT-163",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:unsafe-password-ib-storage",
+      "name": "Не следует хранить пароли в информационной базе",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-164",
+      "ruleKey": "EDT-164",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-structure-var-in-region",
+      "name": "Объявление переменной должно быть помещено в область ОписаниеПеременных",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-165",
+      "ruleKey": "EDT-165",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:missing-temporary-file-deletion",
+      "name": "Отсутствует удаление временного файла после использования.",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-166",
+      "ruleKey": "EDT-166",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.form:form-list-field-ref-not-added",
+      "name": "Реквизит динамического списка не выведен в таблицу на форме",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-167",
+      "ruleKey": "EDT-167",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:form-self-reference",
+      "name": "Следует использовать псевдоним вместо устаревшего",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-168",
+      "ruleKey": "EDT-168",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.form:form-list-ref-use-always-flag-disabled",
+      "name": "У реквизита динамического списка выключен признак",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-169",
+      "ruleKey": "EDT-169",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-redundant-parameter-section",
+      "name": "Удалите избыточную секцию параметров",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-17",
+      "ruleKey": "EDT-17",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-accessibility-at-client",
+      "name": "Метод доступен НаКлиенте",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-170",
+      "ruleKey": "EDT-170",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:db-object-anyref-type",
+      "name": "Для типизированных объектов метаданных, хранящихся в информационной базе, не следует использовать составные типы ЛюбаяСсылка, СправочникСсылка, ДокументСсылка и аналогичные.",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-171",
+      "ruleKey": "EDT-171",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.form:form-items-single-event-handler",
+      "name": "Обработчик события уже назначен для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-172",
+      "ruleKey": "EDT-172",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:server-execution-safe-mode",
+      "name": "Отсутствует включение безопасного режима перед вызовом метода",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-173",
+      "ruleKey": "EDT-173",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:scheduled-job-periodicity-too-short",
+      "name": "Периодичность выполнения регламентного задания меньше 60сек",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-174",
+      "ruleKey": "EDT-174",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-delete",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-175",
+      "ruleKey": "EDT-175",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:db-object-ref-non-ref-type",
+      "name": "Реквизиты составного типа, используемые в условиях соединений, отборах, а также для упорядочивания, должны содержать только ссылочные типы. В состав их типов не рекомендуется включать никаких других нессылочных типов.",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-176",
+      "ruleKey": "EDT-176",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.form:form-list-ref-user-visibility-enabled",
+      "name": "У поля таблицы динамического списка АлгоритмыСбораДанных не отключена пользовательская видимость",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-177",
+      "ruleKey": "EDT-177",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Дублирование имени объекта метаданных",
+      "name": "Дублирование имени объекта метаданных",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-178",
+      "ruleKey": "EDT-178",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Дублирование объекта метаданных",
+      "name": "Дублирование объекта метаданных",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-179",
+      "ruleKey": "EDT-179",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.dt.check.md:md-reference-intergrity",
+      "name": "В поле content установлена потерянная ссылка unresolved",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-18",
+      "ruleKey": "EDT-18",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Метод устарел",
+      "name": "Метод устарел",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-180",
+      "ruleKey": "EDT-180",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:variable-value-type",
+      "name": "Переменная не имеет типа",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-181",
+      "ruleKey": "EDT-181",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Несколько линий, исходящих из точки выбора варианта, входят в одну точку карты маршрута",
+      "name": "Несколько линий, исходящих из точки выбора варианта, входят в одну точку карты маршрута",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-182",
+      "ruleKey": "EDT-182",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-attachable-event-handler-name",
+      "name": "Программно добавленное имя обработчика события должно соответствовать шаблону",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-183",
+      "ruleKey": "EDT-183",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:common-module-name-client",
+      "name": "Клиентский общий модуль должен оканчиваться на суффикс",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-184",
+      "ruleKey": "EDT-184",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Некорректное значение свойства. Справочнику, имеющему предопределенные данные, нельзя назначить владельца!!",
+      "name": "Некорректное значение свойства. Справочнику, имеющему предопределенные данные, нельзя назначить владельца!!",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-185",
+      "ruleKey": "EDT-185",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:method-param-value-type",
+      "name": "Параметр метода не имеет типа значения",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-186",
+      "ruleKey": "EDT-186",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.dt.check.form:form-invalid-item-id",
+      "name": "Значение идентификатора элемента формы продублировано в другом элементе формы",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-187",
+      "ruleKey": "EDT-187",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Отсутствуют линии, входящие в точку карты маршрута",
+      "name": "Отсутствуют линии, входящие в точку карты маршрута",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-188",
+      "ruleKey": "EDT-188",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Текст метода имеет отличия от базового метода, что не допустимо в случае расширения",
+      "name": "Текст метода имеет отличия от базового метода, что не допустимо в случае расширения",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-189",
+      "ruleKey": "EDT-189",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:common-module-name-client-cached",
+      "name": "Общий модуль должен именоваться с постфиксом КлиентПовтИсп",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-19",
+      "ruleKey": "EDT-19",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:bsl-nstr-string-literal-format",
+      "name": "НСтр метод должен принимать строку первым параметром",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-190",
+      "ruleKey": "EDT-190",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:change-and-validate-instead-of-around",
+      "name": "Рекомендуется использовать аннотацию &ИзменениеИКонтроль вместо &Вместо",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-191",
+      "ruleKey": "EDT-191",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:extension-method-prefix",
+      "name": "Имя метода должно содержать префикс",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-192",
+      "ruleKey": "EDT-192",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.md:extension-md-object-prefix",
+      "name": "Имя объекта должно содержать префикс",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-193",
+      "ruleKey": "EDT-193",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:extension-variable-prefix",
+      "name": "Переменная должна иметь префикс",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-194",
+      "ruleKey": "EDT-194",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:invocation-parameter-type-intersect",
+      "name": "Вызываемый тип выражения не пересекается с типом",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-195",
+      "ruleKey": "EDT-195",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:typed-value-adding-to-untyped-collection",
+      "name": "Добавление типизированного значения в не типизированную коллекцию",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-196",
+      "ruleKey": "EDT-196",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:dynamic-access-method-not-found",
+      "name": "Метод не найден в исходном объекте",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-197",
+      "ruleKey": "EDT-197",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:property-return-type",
+      "name": "Свойство не имеет типа возвращаемого значения",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-198",
+      "ruleKey": "EDT-198",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:statement-type-change",
+      "name": "Тип значения заменен на",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-199",
+      "ruleKey": "EDT-199",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Не задано содержимое графы журнала",
+      "name": "Не задано содержимое графы журнала",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-2",
+      "ruleKey": "EDT-2",
+      "type": "CODE_SMELL",
+      "severity": "INFO",
+      "internalCode": "com.e1c.v8codestyle.bsl:invocation-form-event-handler",
+      "name": "Программный вызов обработчика события формы",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-20",
+      "ruleKey": "EDT-20",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Не рекомендуется создавать подсистемы глубиной вложенности более трех",
+      "name": "Не рекомендуется создавать подсистемы глубиной вложенности более трех",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-200",
+      "ruleKey": "EDT-200",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Отличается сигнатура метода расширения от сигнатуры заимствованного метода. Количество параметров и их тип, тип и экспортируемость должны совпадать",
+      "name": "Отличается сигнатура метода расширения от сигнатуры заимствованного метода. Количество параметров и их тип, тип и экспортируемость должны совпадать",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-201",
+      "ruleKey": "EDT-201",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Оператор в функции должен возвращать определенное значение",
+      "name": "Оператор в функции должен возвращать определенное значение",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-202",
+      "ruleKey": "EDT-202",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Свойство недоступно для текущего режима совместимости",
+      "name": "Свойство недоступно для текущего режима совместимости",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-203",
+      "ruleKey": "EDT-203",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Не найден объект расширяемой конфигурации с внутренним идентификатором",
+      "name": "Не найден объект расширяемой конфигурации с внутренним идентификатором",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-204",
+      "ruleKey": "EDT-204",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Синтаксическая ошибка. Неверный ввод - ожидается\"",
+      "name": "Синтаксическая ошибка. Неверный ввод - ожидается\"",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-205",
+      "ruleKey": "EDT-205",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Расширяемый объект для объекта расширения с именем не найден.",
+      "name": "Расширяемый объект для объекта расширения с именем не найден.",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-206",
+      "ruleKey": "EDT-206",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-consecutive-blank-lines",
+      "name": "Между строками расположено больше 1 пустых строк",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-207",
+      "ruleKey": "EDT-207",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Инструкци препроцессора и не могут быть вложены друг в друга",
+      "name": "Инструкци препроцессора и не могут быть вложены друг в друга",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-208",
+      "ruleKey": "EDT-208",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Не правильно использовать аннотации для обработчиков событий формы",
+      "name": "Не правильно использовать аннотации для обработчиков событий формы",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-209",
+      "ruleKey": "EDT-209",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Синтаксическая ошибка. Неверная лексема - ожидается\"",
+      "name": "Синтаксическая ошибка. Неверная лексема - ожидается\"",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-21",
+      "ruleKey": "EDT-21",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:export-method-in-command-form-module",
+      "name": "Не следует размещать экспортные процедуры и функции в модулях команд и форм. К этим модулям нет возможности обращаться из внешнего по отношению к ним кода, поэтому экспортные процедуры и функции в этих модулях не имеют смысла.",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-22",
+      "ruleKey": "EDT-22",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Неизвестное имя типа",
+      "name": "Неизвестное имя типа",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-23",
+      "ruleKey": "EDT-23",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-unused-method",
+      "name": "Неиспользуемый метод",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-24",
+      "ruleKey": "EDT-24",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Некорректное значение свойства XDTO-пакета. Пространство имен пакета совпадает с пространством имен пакета",
+      "name": "Некорректное значение свойства XDTO-пакета. Пространство имен пакета совпадает с пространством имен пакета",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-25",
+      "ruleKey": "EDT-25",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Нельзя передавать объект типа между клиентом и сервером",
+      "name": "Нельзя передавать объект типа между клиентом и сервером",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-26",
+      "ruleKey": "EDT-26",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Нельзя присваивать атрибуту формы значение типа",
+      "name": "Нельзя присваивать атрибуту формы значение типа",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-27",
+      "ruleKey": "EDT-27",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Нет соответствия между ожидаемыми типами",
+      "name": "Нет соответствия между ожидаемыми типами",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-28",
+      "ruleKey": "EDT-28",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Объект данного тип не может быть создан через оператор",
+      "name": "Объект данного тип не может быть создан через оператор",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-29",
+      "ruleKey": "EDT-29",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-procedure-return-section",
+      "name": "Описание процедуры не должно содержать блок",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-3",
+      "ruleKey": "EDT-3",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:empty-except-statement",
+      "name": "не содержит кода в исключении",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-30",
+      "ruleKey": "EDT-30",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:event-heandler-boolean-param",
+      "name": "Параметр должен устанавливаться в Ложь, но выражение может заменить текущее значение в Истина",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-31",
+      "ruleKey": "EDT-31",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-parameter-section",
+      "name": "Пропущено определение параметра для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-32",
+      "ruleKey": "EDT-32",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-empty-method",
+      "name": "Пустой метод",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-33",
+      "ruleKey": "EDT-33",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Свойство объекта не обнаружено",
+      "name": "Свойство объекта не обнаружено",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-34",
+      "ruleKey": "EDT-34",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Свойство устарело",
+      "name": "Свойство устарело",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-35",
+      "ruleKey": "EDT-35",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-ref-link",
+      "name": "Ссылка на несуществующий объект",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-36",
+      "ruleKey": "EDT-36",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.ql:ql-camel-case-string-literal",
+      "name": "Строковый литерал содержит не CamelCase символы",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-37",
+      "ruleKey": "EDT-37",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Тип устарел",
+      "name": "Тип устарел",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-38",
+      "ruleKey": "EDT-38",
+      "type": "BUG",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.form:input-field-list-choice-mode",
+      "name": "У поля ввода формы с заполненным списком выбора отключено свойство",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-39",
+      "ruleKey": "EDT-39",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Функция должна возвращать значение",
+      "name": "Функция должна возвращать значение",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-4",
+      "ruleKey": "EDT-4",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Возвращает тип, который имеет отличное окружение от контекста вызова",
+      "name": "Возвращает тип, который имеет отличное окружение от контекста вызова",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-40",
+      "ruleKey": "EDT-40",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Элемент с таким именем уже есть в глобальном контексте",
+      "name": "Элемент с таким именем уже есть в глобальном контексте",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-41",
+      "ruleKey": "EDT-41",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.dt.check.form:form-named-element-name",
+      "name": "Имя именованного элемента формы пустое",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-42",
+      "ruleKey": "EDT-42",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:form-module-pragma",
+      "name": "Использована директива компиляции модуля формы",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-43",
+      "ruleKey": "EDT-43",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.ql:ql-temp-table-index",
+      "name": "Новая временная таблица должна содержать индексы",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-44",
+      "ruleKey": "EDT-44",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:notify-description-to-server-procedure",
+      "name": "Описание оповещения на серверную процедуру",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-45",
+      "ruleKey": "EDT-45",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-export-function-return-section",
+      "name": "Описание экспортируемой функции должно содержать блок",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-46",
+      "ruleKey": "EDT-46",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.ql:ql-virtual-table-filters",
+      "name": "Отбор ABCXYZКлассификацияКлиентовСрезПоследних.ТипКлассификации для виртуальной таблицы ABCXYZКлассификацияКлиентовСрезПоследних должен быть в параметрах",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-47",
+      "ruleKey": "EDT-47",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:data-exchange-load",
+      "name": "Отсутствует обязательная проверка признака ОбменДанными.Загрузка в обработчике события",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-48",
+      "ruleKey": "EDT-48",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.md:shceduled-job-periodicity-too-short",
+      "name": "Периодичность выполнения регламентного задания меньше 60сек",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-49",
+      "ruleKey": "EDT-49",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-start-web-client",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-5",
+      "ruleKey": "EDT-5",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Возможно, выражение не является объектом коллекции",
+      "name": "Возможно, выражение не является объектом коллекции",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-50",
+      "ruleKey": "EDT-50",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-output-to-printer-file-clipboard",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-51",
+      "ruleKey": "EDT-51",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-interactive-set-deletion-mark-predefined-data",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-52",
+      "ruleKey": "EDT-52",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-interactive-clear-deletion-mark-predefined-data",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-53",
+      "ruleKey": "EDT-53",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-interactive-delete",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-54",
+      "ruleKey": "EDT-54",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-interactive-delete-marked-predefined-data",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-55",
+      "ruleKey": "EDT-55",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-interactive-delete-predefined-data",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-56",
+      "ruleKey": "EDT-56",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-exclusive-mode",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-57",
+      "ruleKey": "EDT-57",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-save-user-data",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-58",
+      "ruleKey": "EDT-58",
+      "type": "VULNERABILITY",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-start-thin-client",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-59",
+      "ruleKey": "EDT-59",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:form-module-missing-pragma",
+      "name": "Пропущена директива компиляции",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-6",
+      "ruleKey": "EDT-6",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Возможно, недостижимое выражение",
+      "name": "Возможно, недостижимое выражение",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-60",
+      "ruleKey": "EDT-60",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.dt.check.form:form-data-path",
+      "name": "Свойство имеет некорректное значение",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-61",
+      "ruleKey": "EDT-61",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.ql:ql-join-to-sub-query",
+      "name": "Соединение в запросе с подзапросом не разрешено",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-62",
+      "ruleKey": "EDT-62",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-structure-top-region",
+      "name": "Стандартная область структуры модуля является вложенной",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-63",
+      "ruleKey": "EDT-63",
+      "type": "BUG",
+      "severity": "MAJOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:doc-comment-use-minus",
+      "name": "Только символ дефис-минуса разрешено использовать в документирующем комментарии, но найдено",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-64",
+      "ruleKey": "EDT-64",
+      "type": "CODE_SMELL",
+      "severity": "CRITICAL",
+      "internalCode": "com.e1c.v8codestyle.md:common-module-name-global",
+      "name": "Глобальный общий модуль должен оканчиваться на суффикс",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-65",
+      "ruleKey": "EDT-65",
+      "type": "CODE_SMELL",
+      "severity": "CRITICAL",
+      "internalCode": "com.e1c.v8codestyle.md:mdo-name-length",
+      "name": "Длина имени объекта метаданного должна быть меньше чем 80",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-66",
+      "ruleKey": "EDT-66",
+      "type": "BUG",
+      "severity": "CRITICAL",
+      "internalCode": "com.e1c.v8codestyle.bsl:query-in-loop",
+      "name": "Цикл содержит вызов метода с запросом",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-67",
+      "ruleKey": "EDT-67",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Can be only one default item in root subgroup",
+      "name": "Can be only one default item in root subgroup",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-68",
+      "ruleKey": "EDT-68",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Duplicate id",
+      "name": "Duplicate id",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-69",
+      "ruleKey": "EDT-69",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Для команды категория группы команд по умолчанию может быть только Панель навигации или Панель действий",
+      "name": "Для команды категория группы команд по умолчанию может быть только Панель навигации или Панель действий",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-7",
+      "ruleKey": "EDT-7",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:module-unused-local-variable",
+      "name": "Возможно, переменная еще не была проинициализирована",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-70",
+      "ruleKey": "EDT-70",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Для команды формы назначен обработчик, но метод с таким именем отсутствует в модуле формы",
+      "name": "Для команды формы назначен обработчик, но метод с таким именем отсутствует в модуле формы",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-71",
+      "ruleKey": "EDT-71",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Для события элемента формы назначен обработчик, но метод с таким именем отсутствует в модуле формы",
+      "name": "Для события элемента формы назначен обработчик, но метод с таким именем отсутствует в модуле формы",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-72",
+      "ruleKey": "EDT-72",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Для события формы назначен обработчик, но метод с таким именем отсутствует в модуле формы",
+      "name": "Для события формы назначен обработчик, но метод с таким именем отсутствует в модуле формы",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-73",
+      "ruleKey": "EDT-73",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Код никогда не будет скомпилирован",
+      "name": "Код никогда не будет скомпилирован",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-74",
+      "ruleKey": "EDT-74",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Лексическое значение значения по умолчанию не соответствует типу \"{http",
+      "name": "Лексическое значение значения по умолчанию не соответствует типу \"{http",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-75",
+      "ruleKey": "EDT-75",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Не найден обработчик для Подписки на событие",
+      "name": "Не найден обработчик для Подписки на событие",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-76",
+      "ruleKey": "EDT-76",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Не найден обработчик для Регламентного задания",
+      "name": "Не найден обработчик для Регламентного задания",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-77",
+      "ruleKey": "EDT-77",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Недостаточное число параметров",
+      "name": "Недостаточное число параметров",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-78",
+      "ruleKey": "EDT-78",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Некорректное значение свойства характеристики. Значение свойства не определено",
+      "name": "Некорректное значение свойства характеристики. Значение свойства не определено",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-79",
+      "ruleKey": "EDT-79",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Некорректное значение свойства. Дублирование имени объекта метаданных",
+      "name": "Некорректное значение свойства. Дублирование имени объекта метаданных",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-8",
+      "ruleKey": "EDT-8",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Возможно, строковый литерал содержит ошибку",
+      "name": "Возможно, строковый литерал содержит ошибку",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-80",
+      "ruleKey": "EDT-80",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Некорректный тип параметра для стандартной команды. Допустимые типы, а получены",
+      "name": "Некорректный тип параметра для стандартной команды. Допустимые типы, а получены",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-81",
+      "ruleKey": "EDT-81",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Неподдерживаемый оператор",
+      "name": "Неподдерживаемый оператор",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-82",
+      "ruleKey": "EDT-82",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Переменная не определена",
+      "name": "Переменная не определена",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-83",
+      "ruleKey": "EDT-83",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Поле связи параметра выбора не указано или некорректно",
+      "name": "Поле связи параметра выбора не указано или некорректно",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-84",
+      "ruleKey": "EDT-84",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Поле связи параметра выбора не является допустимым",
+      "name": "Поле связи параметра выбора не является допустимым",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-85",
+      "ruleKey": "EDT-85",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Процедура или функция не определена",
+      "name": "Процедура или функция не определена",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-86",
+      "ruleKey": "EDT-86",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Процедура или функция с таким именем уже определена",
+      "name": "Процедура или функция с таким именем уже определена",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-87",
+      "ruleKey": "EDT-87",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Свойство не предназначено для записи у типа",
+      "name": "Свойство не предназначено для записи у типа",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-88",
+      "ruleKey": "EDT-88",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Синтаксическая ошибка. Недопустимая лексема в данном контексте",
+      "name": "Синтаксическая ошибка. Недопустимая лексема в данном контексте",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-89",
+      "ruleKey": "EDT-89",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Синтаксическая ошибка. Пропущена лексема у",
+      "name": "Синтаксическая ошибка. Пропущена лексема у",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-9",
+      "ruleKey": "EDT-9",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.bsl:new-color",
+      "name": "Для изменения оформления следует использовать элементы стиля, а не задавать конкретные значения непосредственно в элементах управления",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-90",
+      "ruleKey": "EDT-90",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Слишком много параметров",
+      "name": "Слишком много параметров",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-91",
+      "ruleKey": "EDT-91",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Слишком много параметров для типа(ов)",
+      "name": "Слишком много параметров для типа(ов)",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-92",
+      "ruleKey": "EDT-92",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Тип не может иметь фасет",
+      "name": "Тип не может иметь фасет",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-93",
+      "ruleKey": "EDT-93",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Тип неопределен",
+      "name": "Тип неопределен",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-94",
+      "ruleKey": "EDT-94",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Функция не определена",
+      "name": "Функция не определена",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-95",
+      "ruleKey": "EDT-95",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR",
+      "internalCode": "Этот тип не может входить в состав составного типа",
+      "name": "Этот тип не может входить в состав составного типа",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-96",
+      "ruleKey": "EDT-96",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "internalCode": "Данный модуль не поддерживает данный тип директив компиляции",
+      "name": "Данный модуль не поддерживает данный тип директив компиляции",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-97",
+      "ruleKey": "EDT-97",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-view-event-log",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-98",
+      "ruleKey": "EDT-98",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-interactive-open-external-data-processors",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-99",
+      "ruleKey": "EDT-99",
+      "type": "VULNERABILITY",
+      "severity": "MINOR",
+      "internalCode": "com.e1c.v8codestyle.right:right-interactive-open-external-reports",
+      "name": "Право роли установлено для",
+      "active": true
+    },
+    {
+      "sonarKey": "edt-rules:EDT-001",
+      "ruleKey": "EDT-001",
+      "type": "BUG",
+      "severity": "CRITICAL",
+      "internalCode": "Переменная %1 не определена",
+      "name": "Переменная %1 не определена",
+      "active": true
+    }
+  ]
+}
