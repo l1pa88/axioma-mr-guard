@@ -391,6 +391,17 @@ class MrGuardBridge(QObject):
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.config_path)))
 
+    @Slot(str, result=QUrl)
+    def directoryUrl(self, path: str) -> QUrl:
+        candidate = Path(path).expanduser() if path.strip() else Path.home()
+        if not candidate.is_dir():
+            candidate = Path.home()
+        return QUrl.fromLocalFile(str(candidate.resolve()))
+
+    @Slot(QUrl, result=str)
+    def localPathFromUrl(self, url: QUrl) -> str:
+        return str(Path(url.toLocalFile()).resolve()) if url.isLocalFile() else ""
+
     @Slot(result="QVariantMap")
     def loadSettings(self) -> dict[str, Any]:
         try:
@@ -562,11 +573,15 @@ class MrGuardBridge(QObject):
         if not config or not config.tracker:
             self._set_status("Требуется настройка Tracker", "Настройте подключение Yandex Tracker в файле конфигурации.")
             return
-        keys = tuple(sorted(self._aflt_references(
-            mr.get("branch", ""), mr.get("title", ""), mr.get("description", "")
-        )))
+        # The source branch is the authoritative task reference. MR descriptions
+        # can contain copied/template links, making the same unrelated task open
+        # for every MR. Use the title only if the branch has no AFLT key.
+        issue_keys = self._aflt_references(mr.get("branch", ""))
+        if not issue_keys:
+            issue_keys = self._aflt_references(mr.get("title", ""))
+        keys = tuple(sorted(issue_keys))
         if not keys:
-            self._set_status("Задачи не найдены", "В ветке, заголовке или описании MR нет ключа AFLT-… .")
+            self._set_status("Задачи не найдены", "В ветке или заголовке MR нет ключа AFLT-… .")
             return
 
         def resolve() -> None:

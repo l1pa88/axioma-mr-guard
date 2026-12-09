@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 ApplicationWindow {
@@ -26,7 +27,13 @@ ApplicationWindow {
     property string contextAflUrl: ""
     property string contextAflSonarUrl: ""
     property string contextAflPipelineUrl: ""
+    property string directorySettingKey: ""
     property var settingsValues: ({})
+    function chooseDirectory(key) {
+        directorySettingKey = key
+        directoryPicker.currentFolder = backend.directoryUrl(String(settingsValues[key] || ""))
+        directoryPicker.open()
+    }
     property var settingsGroups: [
         [
             {key:"poll_interval",label:"Интервал опроса, сек"}, {key:"log_level",label:"Уровень журнала"}, {key:"database_path",label:"Файл базы состояния"},
@@ -57,8 +64,8 @@ ApplicationWindow {
             {key:"notify_afl_needs_attention",label:"Звук при необходимости внимания",type:"bool"}
         ],
         [
-            {key:"runner_project_root",label:"Папка EDT-проекта"}, {key:"runner_edt_project",label:"Имя проекта в EDT"},
-            {key:"runner_mcp_url",label:"Локальный адрес EDT MCP"}, {key:"runner_report_root",label:"Каталог отчётов"}
+            {key:"runner_project_root",label:"Папка EDT-проекта",type:"directory"}, {key:"runner_edt_project",label:"Имя проекта в EDT"},
+            {key:"runner_mcp_url",label:"Локальный адрес EDT MCP"}, {key:"runner_report_root",label:"Каталог отчётов",type:"directory"}
         ],
         [
             {key:"secret_GITLAB_AXIOMA_API_TOKEN",label:"Токен GitLab Аксиомы",type:"secret",status:"secret_GITLAB_AXIOMA_API_TOKEN_set"},
@@ -830,12 +837,28 @@ ApplicationWindow {
         }
     }
 
+    Component {
+        id: directorySettingEditor
+        RowLayout {
+            property var fieldData: ({})
+            Layout.fillWidth: true
+            Label { Layout.preferredWidth: 255; text: fieldData.label; color: "#526176"; wrapMode: Text.WordWrap }
+            TextField {
+                Layout.fillWidth: true
+                text: String(window.settingsValues[fieldData.key] || "")
+                selectByMouse: true
+                onTextEdited: window.settingsValues[fieldData.key] = text
+            }
+            Button { text: "Обзор…"; onClicked: window.chooseDirectory(fieldData.key) }
+        }
+    }
+
     Dialog {
         id: settingsDialog
         title: "Настройки приложения"
         modal: true
         anchors.centerIn: parent
-        width: Math.min(window.width - 80, 980)
+        width: Math.min(window.width - 48, 1280)
         height: Math.min(window.height - 70, 760)
         standardButtons: Dialog.Save | Dialog.Cancel
         onAccepted: backend.saveSettings(window.settingsValues)
@@ -870,7 +893,8 @@ ApplicationWindow {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     property var field: modelData
-                                    sourceComponent: modelData.type === "bool" ? boolSettingEditor : textSettingEditor
+                                    sourceComponent: modelData.type === "bool" ? boolSettingEditor
+                                        : (modelData.type === "directory" ? directorySettingEditor : textSettingEditor)
                                     onLoaded: item.fieldData = field
                                 }
                             }
@@ -879,6 +903,16 @@ ApplicationWindow {
                 }
             }
             Label { Layout.fillWidth: true; text: "Проверка TLS-сертификата GitLab отключена согласно настройке организации. Изменение адресов и правил применяется после перезапуска мониторинга."; color: "#64748b"; font.pixelSize: 11; wrapMode: Text.WordWrap }
+        }
+    }
+
+    FolderDialog {
+        id: directoryPicker
+        title: "Выберите каталог"
+        onAccepted: {
+            const values = Object.assign({}, window.settingsValues)
+            values[window.directorySettingKey] = backend.localPathFromUrl(selectedFolder)
+            window.settingsValues = values
         }
     }
 

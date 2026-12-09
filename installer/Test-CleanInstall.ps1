@@ -88,7 +88,15 @@ try {
     $configPath = Join-Path $testRoot 'config\config.toml'
     $venvPython = Join-Path $installRoot 'venv\Scripts\python.exe'
     $manifestPath = Join-Path $installRoot 'manifest.lock.json'
-    foreach ($requiredPath in @($configPath, $venvPython, $manifestPath, (Join-Path $installRoot 'runner\bsl-language-server.json'), (Join-Path $installRoot 'dependencies\bsl-language-server-1.1.0-rc.9-exec.jar'))) {
+    foreach ($requiredPath in @(
+        $configPath,
+        $venvPython,
+        $manifestPath,
+        (Join-Path $installRoot 'runner\bsl-language-server.json'),
+        (Join-Path $installRoot 'dependencies\bsl-language-server-1.1.0-rc.9-exec.jar'),
+        (Join-Path $installRoot 'Uninstall-AxiomaMRGuard.ps1'),
+        (Join-Path $installRoot 'Uninstall.bat')
+    )) {
         if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) { throw "После чистой установки отсутствует: $requiredPath" }
     }
 

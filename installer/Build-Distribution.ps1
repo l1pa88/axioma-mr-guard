@@ -56,6 +56,8 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'config.example.toml') -Destination 
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-AxiomaMRGuard.ps1') -Destination $stageRoot
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') -Destination $stageRoot
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install.bat') -Destination $stageRoot
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall-AxiomaMRGuard.ps1') -Destination $stageRoot
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall.bat') -Destination $stageRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot 'INSTALL.md') -Destination $stageRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $stageRoot
 $runnerSource = Join-Path $repoRoot 'runner'

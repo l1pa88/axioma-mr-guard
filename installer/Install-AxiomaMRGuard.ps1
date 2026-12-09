@@ -365,6 +365,18 @@ if (-not (Test-Path -LiteralPath (Join-Path $runnerSource 'bsl-language-server.j
 $runnerInstallRoot = Join-Path $installRoot 'runner'
 New-Item -ItemType Directory -Force -Path $runnerInstallRoot | Out-Null
 Copy-Item -Path (Join-Path $runnerSource '*') -Destination $runnerInstallRoot -Force
+$uninstallerSource = Join-Path $sourceRoot 'Uninstall-AxiomaMRGuard.ps1'
+if (-not (Test-Path -LiteralPath $uninstallerSource -PathType Leaf)) {
+    $uninstallerSource = Join-Path $sourceRoot 'installer\Uninstall-AxiomaMRGuard.ps1'
+}
+if (-not (Test-Path -LiteralPath $uninstallerSource -PathType Leaf)) { throw 'В дистрибутиве отсутствует деинсталлятор.' }
+Copy-Item -LiteralPath $uninstallerSource -Destination (Join-Path $installRoot 'Uninstall-AxiomaMRGuard.ps1') -Force
+$uninstallerBatchSource = Join-Path $sourceRoot 'Uninstall.bat'
+if (-not (Test-Path -LiteralPath $uninstallerBatchSource -PathType Leaf)) {
+    $uninstallerBatchSource = Join-Path $sourceRoot 'installer\Uninstall.bat'
+}
+if (-not (Test-Path -LiteralPath $uninstallerBatchSource -PathType Leaf)) { throw 'В дистрибутиве отсутствует Uninstall.bat.' }
+Copy-Item -LiteralPath $uninstallerBatchSource -Destination (Join-Path $installRoot 'Uninstall.bat') -Force
 
 $runtimeManifestPath = Join-Path $installRoot 'manifest.lock.json'
 $runtimeManifest = Get-Content -LiteralPath $runtimeManifestPath -Raw | ConvertFrom-Json

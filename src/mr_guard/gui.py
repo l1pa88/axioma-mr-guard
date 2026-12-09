@@ -3143,9 +3143,13 @@ class MrGuardWindow:
             return
         if not mr:
             return
-        issue_keys = tuple(sorted(self._aflt_references(
-            str(mr.get("source_branch", "")), str(mr.get("title", "")), str(mr.get("description", ""))
-        )))
+        # Prefer the source branch: MR descriptions may contain a copied task
+        # reference unrelated to this request. Fall back to the title only when
+        # the branch itself has no AFLT key.
+        issue_refs = self._aflt_references(str(mr.get("source_branch", "")))
+        if not issue_refs:
+            issue_refs = self._aflt_references(str(mr.get("title", "")))
+        issue_keys = tuple(sorted(issue_refs))
         if not issue_keys:
             messagebox.showinfo("Yandex Tracker", "В ветке, заголовке MR или описании не найден ключ AFLT-….", parent=self.root)
             return
