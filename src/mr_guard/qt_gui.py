@@ -36,6 +36,8 @@ from .yandex_tracker import YandexTrackerClient
 APP_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = APP_DIR / "config.toml"
 LOGGER = logging.getLogger("mr_guard.qt_gui")
+SECRET_NAMES = {"GITLAB_AXIOMA_API_TOKEN", "GITLAB_TOKEN", "SONARQUBE_API_TOKEN", "YANDEX_TRACKER_TOKEN"}
+CHECK_NAMES = ("mr_title", "branch_name", "milestone", "pipeline", "tested_after_change", "sonar_gate", "sonar_issues", "discussions", "rebase", "squash", "tracker")
 ROLE_NAMES = {
     "iid": Qt.ItemDataRole.UserRole + 1,
     "task": Qt.ItemDataRole.UserRole + 2,
@@ -262,6 +264,7 @@ class MrGuardBridge(QObject):
     runnerChanged = Signal()
     selectionChanged = Signal()
     eventSignal = Signal(str, object)
+    settingsChanged = Signal()
 
     def __init__(self, config_path: Path) -> None:
         super().__init__()
@@ -385,6 +388,143 @@ class MrGuardBridge(QObject):
             self._set_status("Нет конфигурации", f"Не найден файл настроек: {self.config_path}")
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.config_path)))
+
+    @Slot(result="QVariantMap")
+    def loadSettings(self) -> dict[str, Any]:
+        try:
+            import tomllib
+            raw = tomllib.loads(self.config_path.read_text(encoding="utf-8"))
+        except Exception as error:
+            self._set_status("Ошибка конфигурации", f"Не удалось прочитать настройки: {error}")
+            return {}
+        primary = (raw.get("gitlab_projects") or [{}])[0]
+        linked = raw.get("linked_gitlab") or {}
+        tracker = raw.get("tracker") or {}
+        result: dict[str, Any] = {
+            "poll_interval": str(raw.get("service", {}).get("poll_interval_seconds", 120)),
+            "log_level": str(raw.get("service", {}).get("log_level", "INFO")),
+            "database_path": str(raw.get("service", {}).get("database_path", "./data/mr_guard.sqlite3")),
+            "axioma_name": str(primary.get("name", "axioma-uh")),
+            "axioma_url": str(primary.get("base_url", "")),
+            "axioma_project_id": str(primary.get("project_id", "1")),
+            "axioma_project_path": str(primary.get("project_path", "")),
+            "audit_labels": ", ".join(primary.get("audit_labels", [])),
+            "extension_label": str(primary.get("extension_label", "!Расширение")),
+            "failure_label": str(primary.get("failure_label", "3- Аудит не пройден")),
+            "display_status_limit": str(primary.get("display_status_limit", 6.5)),
+            "title_pattern": str(primary.get("title_pattern", "^feature/AFLT-[0-9]+_.+$")),
+            "title_error_message": str(primary.get("title_error_message", "")),
+            "afl_enabled": bool(linked.get("base_url") and linked.get("project_id")),
+            "afl_name": str(linked.get("name", "customer-kaz")),
+            "afl_source_project_id": str(linked.get("source_project_id", primary.get("project_id", "1"))),
+            "afl_url": str(linked.get("base_url", "")),
+            "afl_project_id": str(linked.get("project_id", "")),
+            "afl_label": str(linked.get("label", "ФН КАЗ")),
+            "tracker_org_id": str(tracker.get("organization_id", "")),
+            "tracker_org_header": str(tracker.get("organization_header", "X-Org-ID")),
+            "tracker_branch_field": str(tracker.get("branch_task_field", "taskBranch")),
+            "tracker_expected_status": str(tracker.get("expected_status", "Код-ревью")),
+            "tracker_atp_field": str(tracker.get("atp_field_id", "66fa68cc2cb88d0a1c87c931--atp")),
+            "tracker_release_field": str(tracker.get("release_field_id", "releaseVersion")),
+            "tracker_release_pattern": str(tracker.get("release_label_pattern", r"(?:^|\D)(\d{3})$")),
+            "tracker_auto_atp": bool(tracker.get("auto_set_atp", False)),
+            "tracker_auto_release": bool(tracker.get("auto_set_release", False)),
+            "notify_afl_stage3": bool(raw.get("notifications", {}).get("afl_stage3", True)),
+            "notify_afl_needs_attention": bool(raw.get("notifications", {}).get("afl_needs_attention", True)),
+            "runner_project_root": self._environment_value("AXIOMA_MR_PROJECT_ROOT"),
+            "runner_edt_project": self._environment_value("AXIOMA_EDT_PROJECT_NAME", "afl_uh_conf"),
+            "runner_mcp_url": self._environment_value("AXIOMA_EDT_MCP_ENDPOINT", "http://127.0.0.1:6868/mcp"),
+            "runner_report_root": self._environment_value("AXIOMA_MR_OUTPUT_ROOT", str(Path.home() / "Documents" / "AFL-MR-Reviews")),
+        }
+        for check in CHECK_NAMES:
+            result[f"check_{check}"] = bool(raw.get("checks", {}).get(check, False))
+        for name in SECRET_NAMES:
+            result[f"secret_{name}_set"] = bool(self._environment_value(name))
+        return result
+
+    @staticmethod
+    def _environment_value(name: str, default: str = "") -> str:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+        if os.name == "nt":
+            try:
+                import winreg
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+                    value, _ = winreg.QueryValueEx(key, name)
+                return str(value).strip()
+            except OSError:
+                pass
+        return default
+
+    @staticmethod
+    def _toml_string(value: Any) -> str:
+        text = str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\r", "\\r").replace("\n", "\\n")
+        return f'"{text}"'
+
+    @Slot("QVariantMap")
+    def saveSettings(self, values: dict[str, Any]) -> None:
+        try:
+            poll = int(str(values.get("poll_interval", "120")))
+            if poll < 10:
+                raise ValueError("Интервал опроса должен быть не меньше 10 секунд.")
+            axioma_url = str(values.get("axioma_url", "")).strip().rstrip("/")
+            axioma_id = str(values.get("axioma_project_id", "")).strip()
+            if not axioma_url or not axioma_id:
+                raise ValueError("Для GitLab Аксиомы укажите URL и ID проекта.")
+            status_limit = float(str(values.get("display_status_limit", "6.5")))
+            if not 0 <= status_limit <= 7:
+                raise ValueError("Этап отображения должен быть от 0 до 7.")
+            labels = [part.strip() for part in re.split(r"[,;\n]", str(values.get("audit_labels", ""))) if part.strip()]
+            if not labels:
+                raise ValueError("Укажите хотя бы одну метку запуска аудита.")
+            afl_enabled = bool(values.get("afl_enabled", False))
+            afl_url = str(values.get("afl_url", "")).strip().rstrip("/")
+            afl_id = str(values.get("afl_project_id", "")).strip()
+            if afl_enabled and (not afl_url or not afl_id):
+                raise ValueError("Для связанного GitLab укажите и URL, и ID проекта.")
+            if not afl_enabled:
+                afl_url = afl_id = ""
+            checks = {name: bool(values.get(f"check_{name}", False)) for name in CHECK_NAMES}
+            active = self._get_active_config()
+            db_path = str(values.get("database_path", active.database_path if active else self.config_path.parent / "mr_guard.sqlite3")).strip()
+            if not db_path:
+                raise ValueError("Укажите путь к базе состояния.")
+            s = self._toml_string
+            rows = ["[service]", f"poll_interval_seconds = {poll}", f"database_path = {s(db_path)}", f"log_level = {s(str(values.get('log_level', 'INFO')).upper())}", "",
+                "[[gitlab_projects]]", f"name = {s(values.get('axioma_name', 'axioma-uh'))}", f"base_url = {s(axioma_url)}", f"project_id = {s(axioma_id)}",
+                f"project_path = {s(str(values.get('axioma_project_path', '')).strip().strip('/'))}", 'token_env = "GITLAB_AXIOMA_API_TOKEN"',
+                "audit_labels = [" + ", ".join(s(label) for label in labels) + "]", f"extension_label = {s(values.get('extension_label', '!Расширение'))}",
+                f"failure_label = {s(values.get('failure_label', '3- Аудит не пройден'))}", f"display_status_limit = {status_limit:g}",
+                f"title_pattern = {s(values.get('title_pattern', '^feature/AFLT-[0-9]+_.+$'))}", f"title_error_message = {s(values.get('title_error_message', ''))}", ""]
+            if afl_enabled:
+                rows.extend(["[linked_gitlab]", f"name = {s(values.get('afl_name', 'customer-kaz'))}", f"source_project_id = {s(values.get('afl_source_project_id', axioma_id))}", f"base_url = {s(afl_url)}", f"project_id = {s(afl_id)}", 'token_env = "GITLAB_TOKEN"', f"label = {s(values.get('afl_label', 'ФН КАЗ'))}", ""])
+            rows.extend(["[checks]", *[f"{name} = {'true' if enabled else 'false'}" for name, enabled in checks.items()], "",
+                "[notifications]", f"afl_stage3 = {'true' if values.get('notify_afl_stage3') else 'false'}", f"afl_needs_attention = {'true' if values.get('notify_afl_needs_attention') else 'false'}", "",
+                "[tracker]", 'token_env = "YANDEX_TRACKER_TOKEN"', f"organization_id = {s(values.get('tracker_org_id', ''))}", f"organization_header = {s(values.get('tracker_org_header', 'X-Org-ID'))}",
+                f"branch_task_field = {s(values.get('tracker_branch_field', 'taskBranch'))}", f"expected_status = {s(values.get('tracker_expected_status', 'Код-ревью'))}",
+                f"atp_field_id = {s(values.get('tracker_atp_field', '66fa68cc2cb88d0a1c87c931--atp'))}", f"release_field_id = {s(values.get('tracker_release_field', 'releaseVersion'))}",
+                f"release_label_pattern = {s(values.get('tracker_release_pattern', r'(?:^|\D)(\d{3})$'))}", f"auto_set_atp = {'true' if values.get('tracker_auto_atp') else 'false'}", f"auto_set_release = {'true' if values.get('tracker_auto_release') else 'false'}", ""])
+            temp_path = self.config_path.with_suffix(".toml.tmp")
+            temp_path.write_text("\n".join(rows), encoding="utf-8")
+            load_config(temp_path)
+            self.config_path.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(temp_path, self.config_path)
+            self.config = load_config(self.config_path)
+            for name, key in (("AXIOMA_MR_PROJECT_ROOT", "runner_project_root"), ("AXIOMA_EDT_PROJECT_NAME", "runner_edt_project"), ("AXIOMA_EDT_MCP_ENDPOINT", "runner_mcp_url"), ("AXIOMA_MR_OUTPUT_ROOT", "runner_report_root")):
+                value = str(values.get(key, "")).strip()
+                if value:
+                    StartupEnvironment._set_user_environment(name, value)
+                    if name == "AXIOMA_EDT_MCP_ENDPOINT":
+                        StartupEnvironment._set_user_environment("AXIOMA_EDT_MCP_HEALTH_URL", value.rstrip("/").removesuffix("/mcp") + "/health")
+            for name in SECRET_NAMES:
+                token = str(values.get(f"secret_{name}", "")).strip()
+                if token:
+                    StartupEnvironment._set_user_environment(name, token)
+            self._set_status("Настройки сохранены", "Изменения записаны. Для работающего сервиса перезапустите опрос, чтобы применить сетевые параметры.")
+            self.settingsChanged.emit()
+        except Exception as error:
+            self._set_status("Настройки не сохранены", str(error))
 
     @Slot(str)
     def openUrl(self, url: str) -> None:

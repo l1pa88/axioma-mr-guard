@@ -92,6 +92,7 @@ function Read-SettingValue([string]$Name, [string]$Prompt, [string]$DefaultValue
     $found = Get-ExistingEnvironmentValue $Name
     if ($found) {
         Write-Host "$Name ($($found.Scope) переменные): $($found.Value)" -ForegroundColor Green
+        if ($DefaultValue) { Write-Host "Подсказка: значение по умолчанию для новой установки — $DefaultValue" -ForegroundColor DarkGray }
         $answer = Read-Host 'Enter — оставить это значение; введите новое для перезаписи'
         if ([string]::IsNullOrWhiteSpace($answer)) {
             [Environment]::SetEnvironmentVariable($Name, [string]$found.Value, 'Process')
@@ -154,10 +155,10 @@ if ($testInstall -and -not $ExerciseWizard) {
     $aflProjectId = if ($env:AXIOMA_MR_AFL_PROJECT_ID) { $env:AXIOMA_MR_AFL_PROJECT_ID } else { '' }
     $trackerOrgId = if ($env:AXIOMA_MR_TRACKER_ORG_ID) { $env:AXIOMA_MR_TRACKER_ORG_ID } else { '' }
     $trackerOrgHeader = 'X-Org-ID'
-    $trackerAtpFieldId = ''
+    $trackerAtpFieldId = '66fa68cc2cb88d0a1c87c931--atp'
 } else {
     $axiomaUrlSetting = Read-SettingValue 'AXIOMA_MR_AXIOMA_GITLAB_URL' 'URL GitLab Аксиомы' ''
-    $axiomaProjectIdSetting = Read-SettingValue 'AXIOMA_MR_AXIOMA_PROJECT_ID' 'ID проекта GitLab Аксиомы' ''
+    $axiomaProjectIdSetting = Read-SettingValue 'AXIOMA_MR_AXIOMA_PROJECT_ID' 'ID проекта GitLab Аксиомы (для текущего проекта)' '1'
     $aflUrlSetting = Read-SettingValue 'AXIOMA_MR_AFL_GITLAB_URL' 'URL GitLab АФЛ (Enter — отключить связанный список)' ''
     $aflProjectIdSetting = Read-SettingValue 'AXIOMA_MR_AFL_PROJECT_ID' 'ID проекта GitLab АФЛ (Enter — отключить связанный список)' ''
     $axiomaUrl = [string]$axiomaUrlSetting.Value
@@ -176,7 +177,6 @@ $axiomaEndpoint = Get-EndpointParts $axiomaUrl 'AXIOMA_MR_AXIOMA_GITLAB_URL'
 $aflEndpoint = if ($aflUrl) { Get-EndpointParts $aflUrl 'AXIOMA_MR_AFL_GITLAB_URL' } else { $null }
 
 Write-Step 1 'Проверка сетевой доступности'
-$disableInternalTlsValidation = $false
 if ((-not $testInstall -or $ExerciseWizard) -and -not $SkipNetworkCheck) {
     $endpoints = @(@{ Name = 'GitLab Аксиомы'; Host = $axiomaEndpoint.Host; Port = $axiomaEndpoint.Port },
         @{ Name = 'Yandex Tracker API'; Host = 'api.tracker.yandex.net'; Port = 443 })
@@ -191,12 +191,6 @@ if ((-not $testInstall -or $ExerciseWizard) -and -not $SkipNetworkCheck) {
     }
     Write-Host 'Проверка выполняется по TCP; отсутствие ответа на ping не считается ошибкой.' -ForegroundColor DarkGray
 }
-if (-not $testInstall -or $ExerciseWizard) {
-    Write-Host 'Если GitLab использует внутренний сертификат, предпочтительно установить доверенный CA.' -ForegroundColor Yellow
-    $tlsAnswer = Read-Host 'Если CA нет, временно отключить проверку сертификата GitLab Аксиомы? Только для доверенной сети/VPN [y/N]'
-    $disableInternalTlsValidation = $tlsAnswer.Trim().ToLowerInvariant() -in @('y', 'yes', 'д', 'да')
-}
-
 Write-Step 2 'Токены и доступы'
 if ($testInstall -and -not $ExerciseWizard) {
     $axiomaToken = $env:GITLAB_AXIOMA_API_TOKEN
@@ -205,16 +199,14 @@ if ($testInstall -and -not $ExerciseWizard) {
     $trackerToken = $env:YANDEX_TRACKER_TOKEN
     $trackerOrgId = if ($env:AXIOMA_MR_TRACKER_ORG_ID) { $env:AXIOMA_MR_TRACKER_ORG_ID } else { '' }
     $trackerOrgHeader = 'X-Org-ID'
-    $trackerAtpFieldId = if ($env:AXIOMA_MR_TRACKER_ATP_FIELD_ID) { $env:AXIOMA_MR_TRACKER_ATP_FIELD_ID } else { '' }
+    $trackerAtpFieldId = if ($env:AXIOMA_MR_TRACKER_ATP_FIELD_ID) { $env:AXIOMA_MR_TRACKER_ATP_FIELD_ID } else { '66fa68cc2cb88d0a1c87c931--atp' }
     Write-Host 'Внешние секреты не копируются и не меняются; тест не запускает интеграционные запросы.' -ForegroundColor DarkGray
 } else {
     Write-Host 'Создайте личные токены в профилях соответствующих систем. Мастер не включает значения токенов в конфигурацию или установочный архив.'
     $axiomaSecret = Read-SecretValue 'GITLAB_AXIOMA_API_TOKEN' 'GitLab Аксиомы → Профиль → Access Tokens. Для чтения достаточно read_api; для действий записи — api.'
-    $aflSecret = if ($aflUrl) {
-        Read-SecretValue 'GITLAB_TOKEN' 'GitLab заказчика → Профиль → Access Tokens. Для списка MR и pipeline нужен read_api.'
-    } else { [pscustomobject]@{ Value = ''; PersistUser = $false } }
-    $sonarSecret = Read-SecretValue 'SONARQUBE_API_TOKEN' 'Необязательно: SonarQube → My Account → Security → Generate Token. Нужен для количества замечаний Sonar.'
-    $trackerSecret = Read-SecretValue 'YANDEX_TRACKER_TOKEN' 'Необязательно: OAuth access token с доступом к Tracker. Client secret приложения вместо access token не подходит.'
+    $aflSecret = Read-SecretValue 'GITLAB_TOKEN' 'GitLab заказчика → аватар → Preferences/Настройки → Access Tokens → Add new token. Выдайте read_api для списка MR и pipeline. Если GitLab заказчика не настроен, оставьте поле пустым.'
+    $sonarSecret = Read-SecretValue 'SONARQUBE_API_TOKEN' "Получение токена SonarQube:`n1) Откройте внутренний SonarQube: https://192.168.202.254:444/sonar и войдите своей учётной записью.`n2) Нажмите аватар → My Account → Security.`n3) В Generate Tokens задайте имя, выберите тип User Token и срок действия, нажмите Generate.`n4) Скопируйте появившийся токен сразу и вставьте сюда. Повторно SonarQube его не покажет. Нужен для счётчика и критичности замечаний."
+    $trackerSecret = Read-SecretValue 'YANDEX_TRACKER_TOKEN' "Получение OAuth-токена Yandex Tracker:`n1) Откройте https://oauth.yandex.ru/ и создайте приложение «Для доступа к API или отладки».`n2) В правах доступа добавьте tracker:read; для изменения статусов и полей задач также добавьте tracker:write.`n3) Создайте приложение и скопируйте его Client ID.`n4) Откройте ссылку ниже, подставив Client ID вместо <CLIENT_ID>:`n   https://oauth.yandex.ru/authorize?response_type=token&client_id=<CLIENT_ID>`n5) Войдите под своей учётной записью, разрешите доступ и скопируйте OAuth access token из результата.`nВажно: вводить нужно OAuth access token. Client ID и Client Secret приложения токеном не являются."
     $axiomaToken = $axiomaSecret.Value
     $aflToken = $aflSecret.Value
     $sonarToken = $sonarSecret.Value
@@ -223,7 +215,7 @@ if ($testInstall -and -not $ExerciseWizard) {
     if ($aflUrl -and [string]::IsNullOrWhiteSpace($aflToken)) { throw 'Для связанного списка АФЛ требуется личный GitLab API-токен заказчика.' }
     $orgIdSetting = Read-SettingValue 'AXIOMA_MR_TRACKER_ORG_ID' 'ID организации Yandex Tracker (Enter — настроить позже)' ''
     $orgHeaderSetting = Read-SettingValue 'AXIOMA_MR_TRACKER_ORG_HEADER' 'Заголовок организации: X-Org-ID или X-Cloud-Org-ID' 'X-Org-ID'
-    $atpFieldSetting = Read-SettingValue 'AXIOMA_MR_TRACKER_ATP_FIELD_ID' 'ID пользовательского поля АТП в Tracker (Enter — настроить позже)' ''
+    $atpFieldSetting = [pscustomobject]@{ Value = '66fa68cc2cb88d0a1c87c931--atp'; PersistUser = $false }
     $trackerOrgId = [string]$orgIdSetting.Value
     $trackerOrgHeader = [string]$orgHeaderSetting.Value
     $trackerAtpFieldId = [string]$atpFieldSetting.Value
@@ -237,7 +229,7 @@ if ($testInstall -and -not $ExerciseWizard) {
 Write-Step 3 'Настройка локального ревью-раннера'
 if ($testInstall -and -not $ExerciseWizard) {
     $projectRoot = $env:AXIOMA_MR_PROJECT_ROOT
-    $edtProjectName = if ($env:AXIOMA_EDT_PROJECT_NAME) { $env:AXIOMA_EDT_PROJECT_NAME } else { 'example-project' }
+    $edtProjectName = if ($env:AXIOMA_EDT_PROJECT_NAME) { $env:AXIOMA_EDT_PROJECT_NAME } else { 'afl_uh_conf' }
     $edtEndpoint = if ($env:AXIOMA_EDT_MCP_ENDPOINT) { $env:AXIOMA_EDT_MCP_ENDPOINT } else { 'http://127.0.0.1:6868/mcp' }
     $outputRoot = Join-Path $TestRoot 'reports'
 } else {
@@ -268,10 +260,12 @@ if ($testInstall -and -not $ExerciseWizard) {
             $projectRoot = ''
         }
     }
-    $edtProjectSetting = Read-SettingValue 'AXIOMA_EDT_PROJECT_NAME' 'Имя проекта в EDT' ''
-    $edtEndpointSetting = Read-SettingValue 'AXIOMA_EDT_MCP_ENDPOINT' 'Адрес EDT MCP Companion' 'http://127.0.0.1:6868/mcp'
+    $edtProjectSetting = Read-SettingValue 'AXIOMA_EDT_PROJECT_NAME' 'Имя проекта в EDT' 'afl_uh_conf'
+    $edtEndpointSetting = Read-SettingValue 'AXIOMA_EDT_MCP_ENDPOINT' 'Адрес локального EDT MCP Companion' 'http://127.0.0.1:6868/mcp'
     $defaultOutputRoot = Join-Path $env:USERPROFILE 'Documents\AFL-MR-Reviews'
-    $outputRootSetting = Read-SettingValue 'AXIOMA_MR_OUTPUT_ROOT' 'Папка для отчётов ревью' $defaultOutputRoot
+    $existingOutputRoot = Get-ExistingEnvironmentValue 'AXIOMA_MR_OUTPUT_ROOT'
+    $outputRoot = if ($existingOutputRoot) { [string]$existingOutputRoot.Value } else { $defaultOutputRoot }
+    $outputRootSetting = [pscustomobject]@{ Value = $outputRoot; PersistUser = (-not $existingOutputRoot) }
     $edtProjectName = [string]$edtProjectSetting.Value
     $edtEndpoint = [string]$edtEndpointSetting.Value
     $outputRoot = [string]$outputRootSetting.Value
@@ -421,15 +415,6 @@ if (-not (Test-Path $configPath)) {
     $text = $text.Replace('"__TRACKER_ORG_ID__"', (ConvertTo-TomlString $trackerOrgId))
     $text = $text.Replace('"__TRACKER_ORG_HEADER__"', (ConvertTo-TomlString $trackerOrgHeader))
     $text = $text.Replace('"__TRACKER_ATP_FIELD_ID__"', (ConvertTo-TomlString $trackerAtpFieldId))
-    if ($disableInternalTlsValidation) {
-        $text = [regex]::Replace(
-            $text,
-            '(?m)(^\[\[gitlab_projects\]\][\s\S]*?^verify_tls\s*=\s*)true',
-            [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $match.Groups[1].Value + 'false' },
-            1
-        )
-        Write-Host 'Проверка TLS отключена только для подключения GitLab Аксиомы. Используйте приложение только внутри доверенной сети/VPN.' -ForegroundColor Yellow
-    }
     [IO.File]::WriteAllText($configPath, $text, [Text.UTF8Encoding]::new($false))
 } else {
     Write-Host "Существующая конфигурация сохранена: $configPath" -ForegroundColor Yellow
@@ -437,7 +422,7 @@ if (-not (Test-Path $configPath)) {
 
 if (-not $testInstall) {
     if ($axiomaSecret.PersistUser) { Set-UserSecret 'GITLAB_AXIOMA_API_TOKEN' $axiomaToken }
-    if ($aflUrl -and $aflSecret.PersistUser) { Set-UserSecret 'GITLAB_TOKEN' $aflToken }
+    if ($aflSecret.PersistUser) { Set-UserSecret 'GITLAB_TOKEN' $aflToken }
     if ($sonarSecret.PersistUser) { Set-UserSecret 'SONARQUBE_API_TOKEN' $sonarToken }
     if ($trackerSecret.PersistUser) { Set-UserSecret 'YANDEX_TRACKER_TOKEN' $trackerToken }
     if (-not [string]::IsNullOrWhiteSpace($projectRoot) -and $projectRootChoice.PersistUser) { Set-UserSetting 'AXIOMA_MR_PROJECT_ROOT' $projectRoot }
@@ -464,19 +449,6 @@ set "AXIOMA_MR_JAVA_PATH=$javaPath"
 set "AXIOMA_MR_BSL_JAR=$bslJarPath"
 set "AXIOMA_MR_REVIEW_SCRIPT=$runnerInstallRoot\review-mr-axioma.ps1"
 set "AXIOMA_MR_ANNOTATION_UPLOAD_SCRIPT=$runnerInstallRoot\upload-mr-annotations.ps1"
-set "AXIOMA_EDT_MCP_HEALTH_URL=$edtHealthUrl"
-set "AXIOMA_MR_AXIOMA_GITLAB_URL=$axiomaUrl"
-set "AXIOMA_MR_AXIOMA_PROJECT_ID=$axiomaProjectId"
-set "AXIOMA_MR_AXIOMA_PROJECT_PATH=$axiomaProjectPath"
-set "AXIOMA_MR_AFL_GITLAB_URL=$aflUrl"
-set "AXIOMA_MR_AFL_PROJECT_ID=$aflProjectId"
-set "AXIOMA_MR_TRACKER_ORG_ID=$trackerOrgId"
-set "AXIOMA_MR_TRACKER_ORG_HEADER=$trackerOrgHeader"
-set "AXIOMA_MR_TRACKER_ATP_FIELD_ID=$trackerAtpFieldId"
-set "AXIOMA_MR_PROJECT_ROOT=$projectRoot"
-set "AXIOMA_EDT_PROJECT_NAME=$edtProjectName"
-set "AXIOMA_EDT_MCP_ENDPOINT=$edtEndpoint"
-set "AXIOMA_MR_OUTPUT_ROOT=$outputRoot"
 $testModeLine
 set "PYTHONPATH=$installRoot"
 set "STARTUP_LOG=$dataRoot\startup.log"

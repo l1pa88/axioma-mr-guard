@@ -230,8 +230,6 @@ class MrGuardWindow:
             "project_id": project.project_id,
             "project_path": project.project_path,
             "token_env": project.token_env,
-            "verify_tls": project.verify_tls,
-            "ca_bundle": project.ca_bundle or "",
             "audit_labels": "; ".join(project.audit_labels),
             "extension_label": project.extension_label,
             "failure_label": project.failure_label,
@@ -248,8 +246,6 @@ class MrGuardWindow:
             "project_id": "",
             "project_path": "",
             "token_env": "GITLAB_AXIOMA_API_TOKEN",
-            "verify_tls": True,
-            "ca_bundle": "",
             "audit_labels": "2 - Аудит",
             "extension_label": "!Расширение",
             "failure_label": "3- Аудит не пройден",
@@ -580,7 +576,6 @@ class MrGuardWindow:
             ("project_id", "ID проекта или путь"),
             ("project_path", "Путь проекта GitLab (для раннера)"),
             ("token_env", "Имя переменной токена"),
-            ("ca_bundle", "Файл доверенного CA (необязательно)"),
             ("audit_labels", "Метки запуска аудита (; разделитель)"),
             ("extension_label", "Метка расширений"),
             ("failure_label", "Метка при ошибке аудита"),
@@ -594,18 +589,13 @@ class MrGuardWindow:
             variable = tk.StringVar()
             self.project_vars[key] = variable
             ttk.Entry(editor, textvariable=variable).grid(row=row, column=1, sticky="ew", pady=4)
-        tls_row = len(fields) + 1
-        self.verify_tls_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(
-            editor, text="Проверять TLS-сертификат (рекомендуется)", variable=self.verify_tls_var,
-        ).grid(row=tls_row, column=1, sticky="w", pady=(6, 2))
         self.token_status = ttk.Label(editor, text="Токен: не проверен", style="Muted.TLabel")
-        self.token_status.grid(row=tls_row + 1, column=1, sticky="w", pady=(4, 0))
+        self.token_status.grid(row=len(fields) + 1, column=1, sticky="w", pady=(4, 0))
         ttk.Label(
             editor,
             text="Сам токен хранится отдельно в переменной среды пользователя Windows. Имя переменной можно посмотреть здесь; значение задаёт инсталлятор.",
             style="Muted.TLabel", wraplength=650, justify="left",
-        ).grid(row=tls_row + 2, column=1, sticky="w", pady=(4, 0))
+        ).grid(row=len(fields) + 2, column=1, sticky="w", pady=(4, 0))
         editor.columnconfigure(1, weight=1)
         self.project_vars["token_env"].trace_add("write", lambda *_args: self._refresh_token_status())
 
@@ -735,7 +725,6 @@ class MrGuardWindow:
         project = self.project_rows[self.selected_project]
         for key, var in self.project_vars.items():
             var.set(str(project.get(key, "")))
-        self.verify_tls_var.set(bool(project.get("verify_tls", True)))
         self._refresh_token_status()
 
     def _capture_project_form(self) -> None:
@@ -746,7 +735,6 @@ class MrGuardWindow:
         row = self.project_rows[self.selected_project]
         for key, var in self.project_vars.items():
             row[key] = var.get()
-        row["verify_tls"] = self.verify_tls_var.get()
 
     def _add_project(self) -> None:
         self._capture_project_form()
@@ -797,8 +785,8 @@ class MrGuardWindow:
             project_id=self.project_vars["project_id"].get().strip(),
             project_path=self.project_vars["project_path"].get().strip().strip("/"),
             token_env=self.project_vars["token_env"].get().strip(),
-            verify_tls=self.verify_tls_var.get(),
-            ca_bundle=self.project_vars["ca_bundle"].get().strip() or None,
+            verify_tls=False,
+            ca_bundle=None,
             audit_labels=self._parse_audit_labels(self.project_vars["audit_labels"].get()),
             extension_label=self.project_vars["extension_label"].get().strip(),
             failure_label=self.project_vars["failure_label"].get().strip(),
@@ -877,7 +865,6 @@ class MrGuardWindow:
                     f"project_id = {self._toml_string(project['project_id'].strip())}",
                     f"project_path = {self._toml_string(project.get('project_path', '').strip().strip('/'))}",
                     f"token_env = {self._toml_string(project['token_env'].strip())}",
-                    f"verify_tls = {'true' if project['verify_tls'] else 'false'}",
                     "audit_labels = ["
                     + ", ".join(
                         self._toml_string(label)
@@ -891,8 +878,6 @@ class MrGuardWindow:
                     f"title_error_message = {self._toml_string(project['title_error_message'])}",
                 ]
             )
-            if project.get("ca_bundle", "").strip():
-                rows.append(f"ca_bundle = {self._toml_string(project['ca_bundle'].strip())}")
             rows.append("")
         linked = {key: variable.get().strip() for key, variable in self.linked_vars.items()}
         if all(linked.values()):
@@ -904,7 +889,6 @@ class MrGuardWindow:
                     f"base_url = {self._toml_string(linked['base_url'].rstrip('/'))}",
                     f"project_id = {self._toml_string(linked['project_id'])}",
                     f"token_env = {self._toml_string(linked['token_env'])}",
-                    "verify_tls = true",
                     f"label = {self._toml_string(linked['label'])}",
                     "",
                 ]

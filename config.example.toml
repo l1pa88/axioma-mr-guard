@@ -11,9 +11,6 @@ base_url = "__AXIOMA_GITLAB_URL__"
 project_id = "__AXIOMA_PROJECT_ID__"
 project_path = "__AXIOMA_PROJECT_PATH__"
 token_env = "GITLAB_AXIOMA_API_TOKEN"
-verify_tls = true
-# Если внутренний GitLab использует корпоративный CA, укажите путь к PEM:
-# ca_bundle = "C:/certs/axioma-gitlab-ca.pem"
 
 # Только MR с этой меткой будут проверяться.
 audit_labels = ["2 - Аудит"]
@@ -36,7 +33,6 @@ source_project_id = "__AXIOMA_PROJECT_ID__"
 base_url = "__AFL_GITLAB_URL__"
 project_id = "__AFL_PROJECT_ID__"
 token_env = "GITLAB_TOKEN"
-verify_tls = true
 label = "ФН КАЗ"
 
 # Необязательные проверки MR. Включённые правила запускаются автоматически

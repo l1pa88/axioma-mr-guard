@@ -26,6 +26,47 @@ ApplicationWindow {
     property string contextAflUrl: ""
     property string contextAflSonarUrl: ""
     property string contextAflPipelineUrl: ""
+    property var settingsValues: ({})
+    property var settingsGroups: [
+        [
+            {key:"poll_interval",label:"Интервал опроса, сек"}, {key:"log_level",label:"Уровень журнала"}, {key:"database_path",label:"Файл базы состояния"},
+            {key:"axioma_name",label:"Имя подключения"}, {key:"axioma_url",label:"Адрес GitLab Аксиомы"},
+            {key:"axioma_project_id",label:"ID проекта Аксиомы"}, {key:"axioma_project_path",label:"Путь проекта GitLab"},
+            {key:"audit_labels",label:"Метки запуска аудита (через запятую)"}, {key:"extension_label",label:"Метка расширения"},
+            {key:"failure_label",label:"Метка при ошибке аудита"}, {key:"display_status_limit",label:"Показывать этапы до"},
+            {key:"title_pattern",label:"Regex заголовка MR"}, {key:"title_error_message",label:"Подсказка при ошибке заголовка"},
+            {key:"afl_enabled",label:"Включить связанный GitLab АФЛ",type:"bool"},
+            {key:"afl_name",label:"Имя подключения АФЛ"}, {key:"afl_source_project_id",label:"ID исходного проекта Аксиомы для связи"}, {key:"afl_url",label:"Адрес GitLab АФЛ"},
+            {key:"afl_project_id",label:"ID проекта АФЛ"}, {key:"afl_label",label:"Метка связи АФЛ"}
+        ],
+        [
+            {key:"tracker_org_id",label:"ID организации"}, {key:"tracker_org_header",label:"Заголовок организации"},
+            {key:"tracker_branch_field",label:"Поле ветки задачи"}, {key:"tracker_expected_status",label:"Целевой статус задачи"},
+            {key:"tracker_atp_field",label:"Поле АТП"}, {key:"tracker_release_field",label:"Поле релиза"},
+            {key:"tracker_release_pattern",label:"Regex номера релиза"},
+            {key:"tracker_auto_atp",label:"Автоматически проставлять АТП",type:"bool"},
+            {key:"tracker_auto_release",label:"Автоматически проставлять релиз после merge в АФЛ",type:"bool"}
+        ],
+        [
+            {key:"check_mr_title",label:"Проверка заголовка MR",type:"bool"}, {key:"check_branch_name",label:"Проверка имени ветки",type:"bool"},
+            {key:"check_milestone",label:"Проверка milestone",type:"bool"}, {key:"check_pipeline",label:"Проверка pipeline",type:"bool"},
+            {key:"check_tested_after_change",label:"Проверка тестирования после изменений",type:"bool"}, {key:"check_sonar_gate",label:"Проверка Quality Gate Sonar",type:"bool"},
+            {key:"check_sonar_issues",label:"Проверка замечаний Sonar",type:"bool"}, {key:"check_discussions",label:"Проверка обсуждений",type:"bool"},
+            {key:"check_rebase",label:"Проверка необходимости rebase",type:"bool"}, {key:"check_squash",label:"Проверка squash",type:"bool"},
+            {key:"check_tracker",label:"Проверка Yandex Tracker",type:"bool"}, {key:"notify_afl_stage3",label:"Звук при 3-м статусе АФЛ",type:"bool"},
+            {key:"notify_afl_needs_attention",label:"Звук при необходимости внимания",type:"bool"}
+        ],
+        [
+            {key:"runner_project_root",label:"Папка EDT-проекта"}, {key:"runner_edt_project",label:"Имя проекта в EDT"},
+            {key:"runner_mcp_url",label:"Локальный адрес EDT MCP"}, {key:"runner_report_root",label:"Каталог отчётов"}
+        ],
+        [
+            {key:"secret_GITLAB_AXIOMA_API_TOKEN",label:"Токен GitLab Аксиомы",type:"secret",status:"secret_GITLAB_AXIOMA_API_TOKEN_set"},
+            {key:"secret_GITLAB_TOKEN",label:"Токен GitLab заказчика",type:"secret",status:"secret_GITLAB_TOKEN_set"},
+            {key:"secret_SONARQUBE_API_TOKEN",label:"Токен SonarQube",type:"secret",status:"secret_SONARQUBE_API_TOKEN_set"},
+            {key:"secret_YANDEX_TRACKER_TOKEN",label:"Токен Yandex Tracker",type:"secret",status:"secret_YANDEX_TRACKER_TOKEN_set"}
+        ]
+    ]
 
     function captureTablePosition(side) {
         const list = side === "axioma" ? mrList : aflList
@@ -305,7 +346,7 @@ ApplicationWindow {
                 highlighted: updateManager.updateAvailable
                 onClicked: updateManager.updateAvailable ? updateManager.applyUpdate() : updateManager.checkNow()
             }
-            Button { text: "⚙  Конфигурация"; onClicked: backend.openConfig() }
+            Button { text: "⚙  Настройки"; onClicked: { window.settingsValues = backend.loadSettings(); settingsDialog.open() } }
             Button { text: "Среда"; onClicked: environmentDialog.open() }
         }
     }
@@ -758,6 +799,86 @@ ApplicationWindow {
                 ToolTip.text: window.aflCollapsed ? "Развернуть таблицу АФЛ" : "Свернуть таблицу АФЛ"
                 onClicked: window.aflCollapsed ? window.expandAfl() : window.collapseAfl()
             }
+        }
+    }
+
+    Component {
+        id: textSettingEditor
+        RowLayout {
+            property var fieldData: ({})
+            Layout.fillWidth: true
+            Label { Layout.preferredWidth: 255; text: fieldData.label + (fieldData.type === "secret" && window.settingsValues[fieldData.status] ? "  • задан" : ""); color: "#526176"; wrapMode: Text.WordWrap }
+            TextField {
+                Layout.fillWidth: true
+                text: fieldData.type === "secret" ? "" : String(window.settingsValues[fieldData.key] || "")
+                placeholderText: fieldData.type === "secret" ? "Оставьте пустым, чтобы сохранить текущий токен" : ""
+                echoMode: fieldData.type === "secret" ? TextInput.Password : TextInput.Normal
+                selectByMouse: true
+                onTextEdited: window.settingsValues[fieldData.key] = text
+            }
+        }
+    }
+
+    Component {
+        id: boolSettingEditor
+        CheckBox {
+            property var fieldData: ({})
+            Layout.fillWidth: true
+            text: fieldData.label
+            checked: Boolean(window.settingsValues[fieldData.key])
+            onToggled: window.settingsValues[fieldData.key] = checked
+        }
+    }
+
+    Dialog {
+        id: settingsDialog
+        title: "Настройки приложения"
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(window.width - 80, 980)
+        height: Math.min(window.height - 70, 760)
+        standardButtons: Dialog.Save | Dialog.Cancel
+        onAccepted: backend.saveSettings(window.settingsValues)
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+            Label { Layout.fillWidth: true; text: "Настройки сгруппированы по контурам. Токены хранятся в переменных текущего пользователя Windows и никогда не показываются; пустое поле оставляет существующее значение."; color: "#64748b"; wrapMode: Text.WordWrap }
+            TabBar {
+                id: settingsTabs
+                Layout.fillWidth: true
+                TabButton { text: "GitLab и правила" }
+                TabButton { text: "Yandex Tracker" }
+                TabButton { text: "Проверки и оповещения" }
+                TabButton { text: "Раннер EDT" }
+                TabButton { text: "Токены" }
+            }
+            StackLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                currentIndex: settingsTabs.currentIndex
+                Repeater {
+                    model: window.settingsGroups
+                    delegate: ScrollView {
+                        required property var modelData
+                        clip: true
+                        ColumnLayout {
+                            width: parent.width
+                            spacing: 6
+                            Repeater {
+                                model: modelData
+                                delegate: Loader {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    property var field: modelData
+                                    sourceComponent: modelData.type === "bool" ? boolSettingEditor : textSettingEditor
+                                    onLoaded: item.fieldData = field
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Label { Layout.fillWidth: true; text: "Проверка TLS-сертификата GitLab отключена согласно настройке организации. Изменение адресов и правил применяется после перезапуска мониторинга."; color: "#64748b"; font.pixelSize: 11; wrapMode: Text.WordWrap }
         }
     }
 
