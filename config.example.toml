@@ -1,3 +1,5 @@
+# Шаблон для локальной конфигурации. Установщик подставляет адреса и ID,
+# полученные от пользователя; рабочий config.toml не хранится в Git.
 [service]
 poll_interval_seconds = 120
 database_path = "./data/mr_guard.sqlite3"
@@ -5,8 +7,9 @@ log_level = "INFO"
 
 [[gitlab_projects]]
 name = "axioma-uh"
-base_url = "https://192.168.202.254:444"
-project_id = 1
+base_url = "__AXIOMA_GITLAB_URL__"
+project_id = "__AXIOMA_PROJECT_ID__"
+project_path = "__AXIOMA_PROJECT_PATH__"
 token_env = "GITLAB_AXIOMA_API_TOKEN"
 verify_tls = true
 # Если внутренний GitLab использует корпоративный CA, укажите путь к PEM:
@@ -22,16 +25,16 @@ failure_label = "3- Аудит не пройден"
 
 # Формат взят из действующих веток и MR Аксиомы.
 title_pattern = "^feature/AFLT-[0-9]+_.+$"
-title_error_message = "Ожидается feature/AFLT-<номер>_<краткое_описание>, например feature/AFLT-6419_Общий_интерфейс"
+title_error_message = "Ожидается feature/AFLT-<номер>_<краткое_описание>, например feature/AFLT-1234_Краткое_описание"
 
 # Секреты сюда не записывать. Используйте token_env выше.
 
 # Необязательный контур для поиска парного МР по ссылкам AFLT в заметках.
 [linked_gitlab]
 name = "customer-kaz"
-source_project_id = "1"
-base_url = "http://afl-gitlab.afl.lan"
-project_id = "3"
+source_project_id = "__AXIOMA_PROJECT_ID__"
+base_url = "__AFL_GITLAB_URL__"
+project_id = "__AFL_PROJECT_ID__"
 token_env = "GITLAB_TOKEN"
 verify_tls = true
 label = "ФН КАЗ"
@@ -61,12 +64,12 @@ afl_needs_attention = true
 # Для API также обязателен ID организации и тип её заголовка.
 [tracker]
 token_env = "YANDEX_TRACKER_TOKEN"
-organization_id = ""
-organization_header = "X-Org-ID"
+organization_id = "__TRACKER_ORG_ID__"
+organization_header = "__TRACKER_ORG_HEADER__"
 # Необязательно: ID поля Tracker, которое должно быть заполнено, например hex--branch_task.
 branch_task_field = "taskBranch"
 expected_status = "Код-ревью"
-atp_field_id = "66fa68cc2cb88d0a1c87c931--atp"
+atp_field_id = "__TRACKER_ATP_FIELD_ID__"
 release_field_id = "releaseVersion"
 # Regex применяется к именам Git-тегов АФЛ; capture group 1 содержит номер релиза.
 # Целевой релиз определяется по ближайшим тегам относительно MR-коммита в истории dev.

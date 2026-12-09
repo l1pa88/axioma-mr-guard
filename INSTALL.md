@@ -9,9 +9,10 @@ PySide6 Essentials 6.12.1, MinGit 2.56.1.2, PowerShell 7.6.11, Microsoft JDK
 системные Python/Git/PowerShell/Java или winget. Runtime остаётся внутри каталога
 MR Guard и не добавляется в системный PATH.
 
-Токены и внешние параметры рабочего окружения (путь к checkout `afl_uh_conf`,
-endpoint EDT MCP Companion, имя проекта EDT и каталог отчётов) хранятся отдельно
-в пользовательских переменных Windows. Токены не включаются в архив,
+Адреса GitLab, ID проектов и параметры Tracker мастер записывает в локальный
+`config.toml` в профиле пользователя; файл не входит в Git. Пути к checkout,
+EDT MCP Companion, имени EDT-проекта и каталогу отчётов хранятся в пользовательских
+переменных Windows. Токены не включаются в архив,
 `config.toml` или журнал. Пути к внутренним Python, Git, PowerShell, Java и BSL LS
 задаются только локальным launcher при запуске и в профиль Windows не записываются.
 
@@ -29,7 +30,8 @@ endpoint EDT MCP Companion, имя проекта EDT и каталог отчё
    powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-AxiomaMRGuard.ps1
    ```
 
-4. Мастер проверит TCP-доступность внутренних GitLab, SonarQube и Yandex Tracker.
+4. Укажите адреса GitLab Аксиомы и при необходимости GitLab АФЛ, а также ID
+   проектов. Мастер проверит TCP-доступность указанных GitLab и Yandex Tracker.
    Для внутренних адресов сначала подключитесь к корпоративной сети или VPN.
    Проверка ICMP/ping не используется.
 5. Мастер ищет существующие токены сначала в пользовательских, затем в системных
@@ -38,7 +40,7 @@ endpoint EDT MCP Companion, имя проекта EDT и каталог отчё
    скрыто. Обычные настройки среды показываются полностью и также сохраняются по
    Enter либо заменяются новым значением. Неизменённые системные переменные мастер
    не копирует в пользовательские.
-6. Проверьте путь к локальной копии `afl_uh_conf`, открытую в EDT. Мастер
+6. Проверьте путь к локальному Git checkout, открытому в EDT. Мастер
    проверит наличие Git checkout и сохранит путь только в
    пользовательской переменной. Затем задайте имя проекта EDT и URL MCP Companion
    (по умолчанию `http://127.0.0.1:6868/mcp`). Мастер проверит endpoint и наличие
@@ -77,8 +79,8 @@ endpoint EDT MCP Companion, имя проекта EDT и каталог отчё
 3. В поле **Work with** вставьте update site:
    `https://sekam68.github.io/edt-companion-mcp/`
 4. Выберите `edt-companion-mcp`, пройдите установщик плагина и перезапустите EDT.
-5. Откройте в EDT workspace с проектом `afl_uh_conf`. Имя проекта должно совпадать
-   с тем, которое указано в мастере установки MR Guard.
+5. Откройте в EDT workspace с нужным проектом. Его имя должно совпадать с тем,
+   которое указано в мастере установки MR Guard.
 6. Проверьте endpoint в PowerShell:
 
    ```powershell
@@ -86,7 +88,7 @@ endpoint EDT MCP Companion, имя проекта EDT и каталог отчё
        Select-Object status, workspaceName, projects
    ```
 
-   Ожидаются `status: ok` и проект `afl_uh_conf` в `projects`. Если порт изменён
+   Ожидаются `status: ok` и выбранный проект в `projects`. Если порт изменён
    в настройках плагина EDT, повторно запустите мастер и укажите новый URL вида
    `http://127.0.0.1:<порт>/mcp`.
 

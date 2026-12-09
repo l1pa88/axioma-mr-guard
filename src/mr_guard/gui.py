@@ -17,6 +17,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any
+from urllib.parse import urlsplit
 
 from .config import ProjectConfig, ServiceConfig, get_project_token, load_config
 from .code_matcher import evaluate_linked_code_similarity, find_code_matches, limit_completed_candidates
@@ -161,9 +162,9 @@ class MrGuardWindow:
             self.log_level_var = tk.StringVar(value="INFO")
             self.linked_gitlab_settings = {
                 "name": "customer-kaz",
-                "source_project_id": "1",
-                "base_url": "http://afl-gitlab.afl.lan",
-                "project_id": "3",
+                "source_project_id": "",
+                "base_url": "",
+                "project_id": "",
                 "token_env": "GITLAB_TOKEN",
                 "label": "ФН КАЗ",
             }
@@ -173,7 +174,7 @@ class MrGuardWindow:
                 "organization_header": "X-Org-ID",
                 "branch_task_field": "",
                 "expected_status": "Код-ревью",
-                "atp_field_id": "66fa68cc2cb88d0a1c87c931--atp",
+                "atp_field_id": "",
                 "release_field_id": "releaseVersion",
                 "release_label_pattern": r"(?:^|\D)(\d{3})$",
             }
@@ -208,7 +209,7 @@ class MrGuardWindow:
             "organization_header": tracker.organization_header if tracker else "X-Org-ID",
             "branch_task_field": tracker.branch_task_field if tracker else "",
             "expected_status": tracker.expected_status if tracker else "Код-ревью",
-            "atp_field_id": tracker.atp_field_id if tracker else "66fa68cc2cb88d0a1c87c931--atp",
+            "atp_field_id": tracker.atp_field_id if tracker else "",
             "release_field_id": tracker.release_field_id if tracker else "releaseVersion",
             "release_label_pattern": tracker.release_label_pattern if tracker else r"(?:^|\D)(\d{3})$",
         }
@@ -227,6 +228,7 @@ class MrGuardWindow:
             "name": project.name,
             "base_url": project.base_url,
             "project_id": project.project_id,
+            "project_path": project.project_path,
             "token_env": project.token_env,
             "verify_tls": project.verify_tls,
             "ca_bundle": project.ca_bundle or "",
@@ -242,8 +244,9 @@ class MrGuardWindow:
     def _blank_project() -> dict[str, Any]:
         return {
             "name": "axioma-uh",
-            "base_url": "https://192.168.202.254:444",
-            "project_id": "1",
+            "base_url": "",
+            "project_id": "",
+            "project_path": "",
             "token_env": "GITLAB_AXIOMA_API_TOKEN",
             "verify_tls": True,
             "ca_bundle": "",
@@ -575,6 +578,7 @@ class MrGuardWindow:
             ("name", "Название подключения"),
             ("base_url", "Адрес GitLab"),
             ("project_id", "ID проекта или путь"),
+            ("project_path", "Путь проекта GitLab (для раннера)"),
             ("token_env", "Имя переменной токена"),
             ("ca_bundle", "Файл доверенного CA (необязательно)"),
             ("audit_labels", "Метки запуска аудита (; разделитель)"),
@@ -791,6 +795,7 @@ class MrGuardWindow:
             name=self.project_vars["name"].get().strip(),
             base_url=self.project_vars["base_url"].get().strip().rstrip("/"),
             project_id=self.project_vars["project_id"].get().strip(),
+            project_path=self.project_vars["project_path"].get().strip().strip("/"),
             token_env=self.project_vars["token_env"].get().strip(),
             verify_tls=self.verify_tls_var.get(),
             ca_bundle=self.project_vars["ca_bundle"].get().strip() or None,
@@ -870,6 +875,7 @@ class MrGuardWindow:
                     f"name = {self._toml_string(project['name'].strip())}",
                     f"base_url = {self._toml_string(project['base_url'].strip().rstrip('/'))}",
                     f"project_id = {self._toml_string(project['project_id'].strip())}",
+                    f"project_path = {self._toml_string(project.get('project_path', '').strip().strip('/'))}",
                     f"token_env = {self._toml_string(project['token_env'].strip())}",
                     f"verify_tls = {'true' if project['verify_tls'] else 'false'}",
                     "audit_labels = ["
@@ -2358,7 +2364,13 @@ class MrGuardWindow:
         if int(export.get("schemaVersion", 0)) != 1:
             return [], [], 0, "Неизвестный формат экспорта замечаний."
         url = str(export.get("mergeRequest", {}).get("url", ""))
-        if "192.168.202.254" not in url or export.get("project") != "aflt/kazna/aflt.uh":
+        configured_url = urlsplit(os.environ.get("AXIOMA_MR_AXIOMA_GITLAB_URL", ""))
+        export_url = urlsplit(url)
+        if (
+            not configured_url.hostname
+            or export_url.hostname != configured_url.hostname
+            or export_url.port != configured_url.port
+        ):
             return [], [], 0, "Экспорт не относится к MR Аксиомы."
         inline_notes: list[dict[str, Any]] = []
         general_notes: list[dict[str, Any]] = []

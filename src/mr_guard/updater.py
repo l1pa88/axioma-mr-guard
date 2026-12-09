@@ -109,7 +109,13 @@ class GitUpdater(QObject):
         return os.environ.get("AXIOMA_MR_UPDATE_REPOSITORY", str(self._manifest.get("repository") or DEFAULT_REPOSITORY)).strip()
 
     def _branch(self) -> str:
-        return os.environ.get("AXIOMA_MR_UPDATE_BRANCH", str(self._manifest.get("branch") or DEFAULT_BRANCH)).strip()
+        # Builds may be cut from a prerelease branch while installed clients
+        # always follow the stable branch. Keep these two branch identities
+        # separate in build-info.json.
+        return os.environ.get(
+            "AXIOMA_MR_UPDATE_BRANCH",
+            str(self._manifest.get("update_branch") or DEFAULT_BRANCH),
+        ).strip()
 
     def _git(self, args: list[str], *, timeout: int = 45) -> subprocess.CompletedProcess[str]:
         git = os.environ.get("AXIOMA_MR_GIT_PATH", "").strip() or shutil.which("git")
@@ -196,6 +202,7 @@ class GitUpdater(QObject):
                 raise RuntimeError("В pyproject.toml новой версии не задан номер версии.")
             manifest = {
                 "version": version_match.group(1), "commit": commit, "branch": branch,
+                "update_branch": branch,
                 "repository": repository, "dirty": False, "managed": True,
             }
             (stage_repo / "build-info.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

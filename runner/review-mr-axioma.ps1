@@ -7,7 +7,7 @@ Requires GITLAB_AXIOMA_API_TOKEN with read_api scope. TLS validation is enabled 
 Use -SkipCertificateValidation only for the trusted internal Axioma GitLab endpoint with its untrusted certificate.
 
 .EXAMPLE
-.\review-mr-axioma.ps1 'https://192.168.202.254:444/aflt/kazna/aflt.uh/-/merge_requests/251' -SkipEdt -SkipCertificateValidation
+.\review-mr-axioma.ps1 'https://gitlab.example.org/group/project/-/merge_requests/123' -SkipEdt -SkipCertificateValidation
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +32,7 @@ $ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding
 
 if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
-    throw 'Set AXIOMA_MR_PROJECT_ROOT to the local afl_uh_conf Git checkout opened in EDT.'
+    throw 'Set AXIOMA_MR_PROJECT_ROOT to the local Git checkout opened in EDT.'
 }
 $ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot)
 $gitRoot = & git -C $ProjectRoot rev-parse --show-toplevel 2>$null
@@ -51,9 +51,9 @@ if (-not $SkipEdt) {
     . $edtRunnerPath
 }
 
-$gitLabHost = 'afl-gitlab.afl.lan'
-$projectPath = 'aflt/kazna/aflt.uh'
-$projectId = '1'
+$projectPath = ''
+$projectId = [string]$env:AXIOMA_MR_AXIOMA_PROJECT_ID
+if ([string]::IsNullOrWhiteSpace($projectId)) { throw 'Set AXIOMA_MR_AXIOMA_PROJECT_ID in the Windows user environment.' }
 if ([string]::IsNullOrWhiteSpace($JavaPath)) {
     $javaCommand = Get-Command java -ErrorAction SilentlyContinue
     $javaPath = if ($javaCommand) { $javaCommand.Source } else { $null }
@@ -564,11 +564,21 @@ try {
 catch {
     throw 'Pass a complete GitLab merge request URL.'
 }
-if ($mrUri.Host -ne '192.168.202.254') {
-    throw 'This script is configured for the Axioma GitLab host 192.168.202.254 only.'
+$axiomaGitLabUrl = [string]$env:AXIOMA_MR_AXIOMA_GITLAB_URL
+$axiomaGitLabUri = $null
+if (-not [Uri]::TryCreate($axiomaGitLabUrl, [UriKind]::Absolute, [ref]$axiomaGitLabUri)) {
+    throw 'Set AXIOMA_MR_AXIOMA_GITLAB_URL in the Windows user environment.'
 }
-if ($mrUri.AbsolutePath -notmatch '^/aflt/kazna/aflt\.uh/-/merge_requests/(?<iid>\d+)(?:/.*)?$') {
-    throw 'The URL must point to a merge request in aflt/kazna/aflt.uh.'
+if ($mrUri.Host -ne $axiomaGitLabUri.Host -or $mrUri.Port -ne $axiomaGitLabUri.Port) {
+    throw 'The MR URL host does not match the configured Axioma GitLab URL.'
+}
+if ($mrUri.AbsolutePath -notmatch '^(?<project>/.+)/-/merge_requests/(?<iid>\d+)(?:/.*)?$') {
+    throw 'The URL must point to a merge request in the configured GitLab project.'
+}
+$projectPath = $Matches.project.Trim('/')
+$configuredProjectPath = ([string]$env:AXIOMA_MR_AXIOMA_PROJECT_PATH).Trim('/')
+if ($configuredProjectPath -and $projectPath -ne $configuredProjectPath) {
+    throw 'The MR URL project path does not match the project configured in MR Guard.'
 }
 if ($mrUri.Scheme -notin @('http', 'https')) {
     throw 'Only HTTP or HTTPS GitLab URLs are supported.'

@@ -21,6 +21,7 @@ $buildInfo = [ordered]@{
     version = $version
     commit = $commit
     branch = $branch
+    update_branch = 'main'
     repository = 'https://github.com/l1pa88/axioma-mr-guard.git'
     dirty = $dirty
     managed = [bool]$managed
@@ -56,6 +57,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-AxiomaMRGuard.ps1') -De
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') -Destination $stageRoot
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install.bat') -Destination $stageRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot 'INSTALL.md') -Destination $stageRoot
+Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $stageRoot
 $runnerSource = Join-Path $repoRoot 'runner'
 if (-not (Test-Path -LiteralPath (Join-Path $runnerSource 'review-mr-axioma.ps1'))) {
     throw 'Runner source files are missing from the repository.'

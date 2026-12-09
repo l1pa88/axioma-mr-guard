@@ -13,7 +13,7 @@ $script:EdtMcpHealthEndpoint = if ($env:AXIOMA_EDT_MCP_HEALTH_URL) {
 $script:EdtProjectName = if ($env:AXIOMA_EDT_PROJECT_NAME) {
     $env:AXIOMA_EDT_PROJECT_NAME
 } else {
-    'afl_uh_conf'
+    ''
 }
 
 function Get-EdtField {
@@ -227,8 +227,16 @@ function Invoke-AflEdtMrReview {
     $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('show-ref', '--verify', '--quiet', 'refs/heads/axioma-dev')
     $remoteUrl = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('remote', 'get-url', 'axioma')
     $remoteUri = [Uri]$remoteUrl
-    if ($remoteUri.Host -ne '192.168.202.254' -or $remoteUri.AbsolutePath.TrimEnd('/') -notin @('/aflt/kazna/aflt.uh.git', '/aflt/kazna/aflt.uh')) {
-        throw "Remote 'axioma' must point to 192.168.202.254/aflt/kazna/aflt.uh."
+    $configuredGitLabUrl = [Uri]$env:AXIOMA_MR_AXIOMA_GITLAB_URL
+    $configuredProjectPath = ([string]$env:AXIOMA_MR_AXIOMA_PROJECT_PATH).Trim('/')
+    $remoteProjectPath = $remoteUri.AbsolutePath.TrimEnd('/')
+    if ($remoteProjectPath.EndsWith('.git', [StringComparison]::OrdinalIgnoreCase)) {
+        $remoteProjectPath = $remoteProjectPath.Substring(0, $remoteProjectPath.Length - 4)
+    }
+    $remoteProjectPath = $remoteProjectPath.Trim('/')
+    if ($remoteUri.Host -ne $configuredGitLabUrl.Host -or $remoteUri.Port -ne $configuredGitLabUrl.Port -or
+        ($configuredProjectPath -and $remoteProjectPath -ne $configuredProjectPath)) {
+        throw "Remote 'axioma' must match the GitLab URL and project path configured in MR Guard."
     }
 
     $health = Invoke-RestMethod -Uri $script:EdtMcpHealthEndpoint -TimeoutSec 3

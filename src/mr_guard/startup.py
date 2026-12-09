@@ -117,7 +117,7 @@ class StartupEnvironment(QObject):
         if name == "AXIOMA_MR_PROJECT_ROOT":
             project = Path(os.path.expandvars(normalized)).expanduser()
             if not project.is_dir() or not (project / ".git").exists():
-                self._set_status("Путь должен указывать на локальный Git checkout afl_uh_conf, открытый в EDT.")
+                self._set_status("Путь должен указывать на локальный Git checkout, открытый в EDT.")
                 return
             normalized = str(project.resolve())
         if name == "AXIOMA_EDT_MCP_ENDPOINT":
@@ -200,21 +200,21 @@ class StartupEnvironment(QObject):
             if not project_path:
                 self._persist_default("AXIOMA_MR_PROJECT_ROOT", str(project.resolve()))
         else:
-            missing_settings.append({"name": "AXIOMA_MR_PROJECT_ROOT", "value": "", "hint": "Корень локального Git checkout afl_uh_conf, открытого в EDT; нужен для EDT-ревью."})
+            missing_settings.append({"name": "AXIOMA_MR_PROJECT_ROOT", "value": "", "hint": "Корень локального Git checkout, открытого в EDT; нужен для EDT-ревью."})
             issues.append("Не настроен путь AXIOMA_MR_PROJECT_ROOT. BSL LS сможет запуститься, но EDT-ревью не будет готово.")
 
         endpoint = os.environ.get("AXIOMA_EDT_MCP_ENDPOINT", "http://127.0.0.1:6868/mcp").strip()
         health_url = os.environ.get("AXIOMA_EDT_MCP_HEALTH_URL", endpoint.removesuffix("/mcp") + "/health")
         self._persist_default("AXIOMA_EDT_MCP_ENDPOINT", endpoint)
         self._persist_default("AXIOMA_EDT_MCP_HEALTH_URL", health_url)
-        self._persist_default("AXIOMA_EDT_PROJECT_NAME", "afl_uh_conf")
+        edt_project_name = os.environ.get("AXIOMA_EDT_PROJECT_NAME", "").strip()
         self._persist_default("AXIOMA_MR_OUTPUT_ROOT", str(Path.home() / "Documents" / "AFL-MR-Reviews"))
-        edt_ready, edt_detail = self._check_edt(health_url, os.environ.get("AXIOMA_EDT_PROJECT_NAME", "afl_uh_conf"))
+        edt_ready, edt_detail = self._check_edt(health_url, edt_project_name) if edt_project_name else (False, "Не задано имя проекта EDT")
         if not edt_ready:
             issues.append(f"EDT Companion не готов: {edt_detail}. Проверьте запуск 1C:EDT, плагин и workspace.")
             missing_settings.extend((
                 {"name": "AXIOMA_EDT_MCP_ENDPOINT", "value": endpoint, "hint": "URL локального EDT Companion вида http://127.0.0.1:6868/mcp."},
-                {"name": "AXIOMA_EDT_PROJECT_NAME", "value": os.environ.get("AXIOMA_EDT_PROJECT_NAME", "afl_uh_conf"), "hint": "Имя проекта, открытого в workspace EDT."},
+                {"name": "AXIOMA_EDT_PROJECT_NAME", "value": edt_project_name, "hint": "Имя проекта, открытого в workspace EDT."},
             ))
 
         output_root = Path(os.path.expandvars(os.environ.get("AXIOMA_MR_OUTPUT_ROOT", str(Path.home() / "Documents" / "AFL-MR-Reviews")))).expanduser()
@@ -452,7 +452,7 @@ class StartupEnvironment(QObject):
 
     @staticmethod
     def _default_project() -> Path | None:
-        candidates = [os.environ.get("AXIOMA_MR_PROJECT_ROOT", "").strip(), str(Path.home() / "git/treasury/src/afl_uh_conf")]
+        candidates = [os.environ.get("AXIOMA_MR_PROJECT_ROOT", "").strip()]
         for value in candidates:
             if not value:
                 continue

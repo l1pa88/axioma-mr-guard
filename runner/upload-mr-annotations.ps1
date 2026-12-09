@@ -38,9 +38,12 @@ if ($notes.Count -eq 0) {
 
 $mrUri = [Uri]$export.mergeRequest.url
 $apiRoot = $mrUri.GetLeftPart([UriPartial]::Authority) + '/api/v4'
-$isAxiomaProject = @('1', 'aflt/kazna/aflt.uh') -contains [string]$export.project
-$isAxioma = $mrUri.Host -eq '192.168.202.254' -and $isAxiomaProject
-$apiProject = if ($isAxioma) { '1' } else { [string]$export.project }
+$axiomaUrl = [string]$env:AXIOMA_MR_AXIOMA_GITLAB_URL
+$axiomaUri = $null
+$isAxioma = [Uri]::TryCreate($axiomaUrl, [UriKind]::Absolute, [ref]$axiomaUri) -and
+    $mrUri.Host -eq $axiomaUri.Host -and $mrUri.Port -eq $axiomaUri.Port
+$configuredProjectId = [string]$env:AXIOMA_MR_AXIOMA_PROJECT_ID
+$apiProject = if ($isAxioma -and $configuredProjectId) { $configuredProjectId } else { [string]$export.project }
 $projectId = [Uri]::EscapeDataString($apiProject)
 $mrApi = "$apiRoot/projects/$projectId/merge_requests/$([int]$export.mergeRequest.iid)"
 if ($isAxioma) {

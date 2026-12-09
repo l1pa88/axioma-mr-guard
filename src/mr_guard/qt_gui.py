@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 try:
     from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject, Property, QTimer, QUrl, Qt, Signal, Slot
@@ -1197,12 +1198,8 @@ class MrGuardBridge(QObject):
             raise RuntimeError(self._diagnosis(f"Не найдена подходящая Java для BSL Language Server.{version_note}", "Установите Java 21 или новее и задайте AXIOMA_MR_JAVA_PATH на java.exe либо добавьте java в PATH."))
 
         project = os.environ.get("AXIOMA_MR_PROJECT_ROOT", "").strip()
-        if not project:
-            default_project = Path.home() / "git/treasury/src/afl_uh_conf"
-            if default_project.is_dir():
-                project = str(default_project)
         if not project or not Path(project).is_dir() or not (Path(project) / ".git").exists():
-            raise RuntimeError(self._diagnosis(f"Не найдена локальная Git-рабочая копия проекта для EDT-ревью: {project or '(путь не задан)'}", "Укажите AXIOMA_MR_PROJECT_ROOT на Git checkout afl_uh_conf, открытый в EDT. Для обзора только BSL LS можно запустить runner вручную с -SkipEdt."))
+            raise RuntimeError(self._diagnosis(f"Не найдена локальная Git-рабочая копия проекта для EDT-ревью: {project or '(путь не задан)'}", "Укажите AXIOMA_MR_PROJECT_ROOT на Git checkout, открытый в EDT. Для обзора только BSL LS можно запустить runner вручную с -SkipEdt."))
         bsl_profile = APP_DIR / "runner" / "bsl-language-server.json"
         if not bsl_profile.is_file():
             raise RuntimeError(self._diagnosis(f"Не найден встроенный профиль BSL LS: {bsl_profile}", "Восстановите файл runner/bsl-language-server.json из дистрибутива приложения или обновите приложение."))
@@ -1210,6 +1207,24 @@ class MrGuardBridge(QObject):
         if project:
             command.extend(("-ProjectRoot", project))
         env = os.environ.copy()
+        active_config = self._get_active_config()
+        if active_config and active_config.projects:
+            requested = urlsplit(merge_request_url)
+            axioma_project = next(
+                (
+                    item for item in active_config.projects
+                    if urlsplit(item.base_url).hostname == requested.hostname
+                    and urlsplit(item.base_url).port == requested.port
+                ),
+                active_config.projects[0],
+            )
+            env["AXIOMA_MR_AXIOMA_GITLAB_URL"] = axioma_project.base_url
+            env["AXIOMA_MR_AXIOMA_PROJECT_ID"] = axioma_project.project_id
+            env["AXIOMA_MR_AXIOMA_PROJECT_PATH"] = axioma_project.project_path
+            if active_config.linked_gitlab:
+                env["AXIOMA_MR_AFL_GITLAB_URL"] = active_config.linked_gitlab.base_url
+                env["AXIOMA_MR_AFL_PROJECT_ID"] = active_config.linked_gitlab.project_id
+        env["AXIOMA_MR_PROJECT_ROOT"] = project
         env["PYTHONUTF8"] = "1"
         return command, env
 
@@ -1264,7 +1279,7 @@ class MrGuardBridge(QObject):
             (r"(?i)Missing GitLab token|GITLAB_AXIOMA_API_TOKEN is not available", "Не настроен токен GitLab Аксиомы.", "Задайте пользовательскую переменную GITLAB_AXIOMA_API_TOKEN с токеном, имеющим доступ к API проекта.") ,
             (r"(?i)(401|403|unauthorized|forbidden)", "GitLab отказал в доступе.", "Проверьте срок действия токена, его права read_api/api и доступ пользователя к проекту MR."),
             (r"(?i)Java.*(not found|не найдена)|requires Java|UnsupportedClassVersionError", "Java недоступна или её версия не подходит.", "Установите Java 21+, затем проверьте AXIOMA_MR_JAVA_PATH и перезапустите приложение."),
-            (r"(?i)(EDT MCP.*failed|EDT MCP.*недоступ|project.*not loaded|build jobs did not settle)", "Не завершилась EDT-валидация.", "Убедитесь, что EDT Companion запущен, проект afl_uh_conf загружен, сборка не выполняется параллельно, а рабочая копия чистая."),
+            (r"(?i)(EDT MCP.*failed|EDT MCP.*недоступ|project.*not loaded|build jobs did not settle)", "Не завершилась EDT-валидация.", "Убедитесь, что EDT Companion запущен, нужный проект загружен, сборка не выполняется параллельно, а рабочая копия чистая."),
             (r"(?i)(SSL|TLS|certificate|CERTIFICATE_VERIFY_FAILED)", "Не удалось установить TLS-соединение.", "Проверьте доступ к внутреннему GitLab/VPN и сертификат. Отключайте проверку сертификата только в доверенной сети."),
             (r"(?i)(timed out|timeout|connection refused|name resolution|actively refused)", "Недоступен сетевой сервис или превышено время ожидания.", "Проверьте VPN и доступность GitLab, EDT MCP и Tracker; повторите запуск после восстановления соединения."),
             (r"(?i)(dirty|uncommitted|working tree.*not clean|незакоммичен)", "Раннер остановился из-за незакоммиченных изменений.", "Сохраните изменения, зафиксируйте их или используйте чистую рабочую копию, затем повторите ревью."),

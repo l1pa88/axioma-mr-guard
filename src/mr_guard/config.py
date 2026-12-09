@@ -21,6 +21,7 @@ class ProjectConfig:
     display_status_limit: float
     title_pattern: re.Pattern[str]
     title_error_message: str
+    project_path: str = ""
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,8 @@ def load_config(path: Path) -> ServiceConfig:
     projects: list[ProjectConfig] = []
     for item in raw.get("gitlab_projects", []):
         base_url = str(item["base_url"]).rstrip("/")
+        if not base_url or not str(item.get("project_id", "")).strip():
+            raise ValueError("Set the Axioma GitLab URL and project ID in config.toml")
         pattern_text = str(item["title_pattern"])
         configured_audit_labels = item["audit_labels"]
         if not isinstance(configured_audit_labels, list):
@@ -86,6 +89,7 @@ def load_config(path: Path) -> ServiceConfig:
                 name=str(item["name"]),
                 base_url=base_url,
                 project_id=str(item["project_id"]),
+                project_path=str(item.get("project_path", "")).strip("/"),
                 token_env=str(item["token_env"]),
                 verify_tls=bool(item.get("verify_tls", True)),
                 ca_bundle=(str(item["ca_bundle"]) if item.get("ca_bundle") else None),
@@ -107,10 +111,12 @@ def load_config(path: Path) -> ServiceConfig:
         raise ValueError("Configure at least one [[gitlab_projects]] entry")
     linked_item = raw.get("linked_gitlab")
     linked_gitlab = None
-    if linked_item:
+    if linked_item and (linked_item.get("base_url") or linked_item.get("project_id")):
+        if not linked_item.get("base_url") or not linked_item.get("project_id"):
+            raise ValueError("Configure both AFL GitLab URL and project ID, or leave both empty")
         linked_gitlab = LinkedGitLabConfig(
             name=str(linked_item.get("name", "customer-gitlab")),
-            source_project_id=str(linked_item.get("source_project_id", "1")),
+            source_project_id=str(linked_item.get("source_project_id", "")),
             base_url=str(linked_item["base_url"]).rstrip("/"),
             project_id=str(linked_item["project_id"]),
             token_env=str(linked_item["token_env"]),
@@ -133,7 +139,7 @@ def load_config(path: Path) -> ServiceConfig:
             organization_header=header,
             branch_task_field=str(tracker_item.get("branch_task_field", "")),
             expected_status=str(tracker_item.get("expected_status", "Код-ревью")),
-            atp_field_id=str(tracker_item.get("atp_field_id", "66fa68cc2cb88d0a1c87c931--atp")),
+            atp_field_id=str(tracker_item.get("atp_field_id", "")),
             release_field_id=str(tracker_item.get("release_field_id", "releaseVersion")),
             auto_set_atp=bool(tracker_item.get("auto_set_atp", False)),
             auto_set_release=bool(tracker_item.get("auto_set_release", False)),
