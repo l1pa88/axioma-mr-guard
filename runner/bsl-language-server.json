@@ -1,0 +1,875 @@
+{
+  "$schema": "https://1c-syntax.github.io/bsl-language-server/configuration/schema.json",
+  "language": "ru",
+  "diagnostics": {
+    "mode": "only",
+    "parameters": {
+      "AllFunctionPathMustHaveReturn": {
+        "loopsExecutedAtLeastOnce": true,
+        "ignoreMissingElseOnExit": false
+      },
+      "AssignAliasFieldsInQuery": true,
+      "BeginTransactionBeforeTryCatch": true,
+      "CachedPublic": true,
+      "CanonicalSpellingKeywords": true,
+      "CodeBlockBeforeSub": true,
+      "CodeOutOfRegion": {
+        "checkUnknownModuleType": false
+      },
+      "CognitiveComplexity": {
+        "complexityThreshold": 25,
+        "checkModuleBody": true
+      },
+      "CommandModuleExportMethods": true,
+      "CommitTransactionOutsideTryCatch": true,
+      "CommonModuleAssign": true,
+      "CommonModuleInvalidType": true,
+      "CommonModuleMissingAPI": true,
+      "CommonModuleNameCached": true,
+      "CommonModuleNameClient": true,
+      "CommonModuleNameClientServer": true,
+      "CommonModuleNameFullAccess": true,
+      "CommonModuleNameGlobal": true,
+      "CommonModuleNameGlobalClient": true,
+      "CommonModuleNameServerCall": true,
+      "CommonModuleNameWords": {
+        "words": "процедуры|procedures|функции|functions|обработчики|handlers|модуль|module|функциональность|functionality"
+      },
+      "CompilationDirectiveLost": true,
+      "CompilationDirectiveNeedLess": true,
+      "ConsecutiveEmptyLines": {
+        "allowedEmptyLinesCount": 1
+      },
+      "CrazyMultilineString": true,
+      "CreateQueryInCycle": true,
+      "CyclomaticComplexity": {
+        "complexityThreshold": 20,
+        "checkModuleBody": true
+      },
+      "DataExchangeLoading": {
+        "findFirst": false
+      },
+      "DeletingCollectionItem": true,
+      "DeprecatedAttributes8312": true,
+      "DeprecatedCurrentDate": true,
+      "DeprecatedFind": true,
+      "DeprecatedMessage": true,
+      "DeprecatedMethodCall": true,
+      "DeprecatedTypeManagedForm": true,
+      "DuplicateRegion": true,
+      "DuplicateStringLiteral": {
+        "minTextLength": 5,
+        "allowedNumberCopies": 2,
+        "caseSensitive": false,
+        "analyzeFile": false
+      },
+      "DuplicatedInsertionIntoCollection": {
+        "isAllowedMethodADD": true
+      },
+      "EmptyCodeBlock": {
+        "commentAsCode": true
+      },
+      "EmptyStatement": true,
+      "ExcessiveAutoTestCheck": true,
+      "ExecuteExternalCode": true,
+      "ExecuteExternalCodeInCommonModule": true,
+      "ExportVariables": true,
+      "ExtraCommas": true,
+      "ForbiddenMetadataName": true,
+      "FormDataToValue": true,
+      "FullOuterJoinQuery": true,
+      "FunctionReturnsSamePrimitive": {
+        "skipAttachable": true,
+        "caseSensitiveForString": false
+      },
+      "FunctionShouldHaveReturn": true,
+      "GetFormMethod": true,
+      "GlobalContextMethodCollision8312": true,
+      "IdenticalExpressions": {
+        "popularDivisors": "60, 1024"
+      },
+      "IfConditionComplexity": {
+        "maxIfConditionComplexity": 3
+      },
+      "IfElseDuplicatedCodeBlock": true,
+      "IfElseDuplicatedCondition": true,
+      "IfElseIfEndsWithElse": true,
+      "IncorrectLineBreak": {
+        "checkFirstSymbol": true,
+        "checkLastSymbol": true,
+        "listOfIncorrectLastSymbol": "ИЛИ|И|OR|AND|\\+|-|/|%|\\*",
+        "listOfIncorrectFirstSymbol": "\\)|;|,\\s*\\S+|\\);"
+      },
+      "IncorrectUseLikeInQuery": true,
+      "IncorrectUseOfStrTemplate": true,
+      "InvalidCharacterInFile": true,
+      "IsInRoleMethod": true,
+      "JoinWithSubQuery": true,
+      "JoinWithVirtualTable": true,
+      "LineLength": {
+        "maxLineLength": 140,
+        "checkMethodDescription": true
+      },
+      "LogicalOrInTheWhereSectionOfQuery": true,
+      "MagicDate": {
+        "authorizedDates": "00010101,00010101000000,000101010000"
+      },
+      "MagicNumber": {
+        "allowMagicIndexes": true,
+        "authorizedNumbers": "-1,0,1"
+      },
+      "MetadataObjectNameLength": {
+        "maxMetadataObjectNameLength": 80
+      },
+      "MethodSize": {
+        "maxMethodSize": 200
+      },
+      "MissedRequiredParameter": true,
+      "MissingCodeTryCatchEx": {
+        "commentAsCode": false
+      },
+      "MissingCommonModuleMethod": true,
+      "MissingEventSubscriptionHandler": true,
+      "MissingParameterDescription": true,
+      "MissingReturnedValueDescription": {
+        "allowShortDescriptionReturnValues": true
+      },
+      "MissingSpace": {
+        "listForCheckLeftAndRight": "+ - * / = % < > <> <= >=",
+        "allowMultipleCommas": true,
+        "checkSpaceToRightOfUnary": false,
+        "listForCheckRight": ", ;"
+      },
+      "MissingTemporaryFileDeletion": {
+        "searchDeleteFileMethod": "УдалитьФайлы|DeleteFiles|НачатьУдалениеФайлов|BeginDeletingFiles|ПереместитьФайл|MoveFile"
+      },
+      "MissingVariablesDescription": true,
+      "MultilineStringInQuery": true,
+      "MultilingualStringHasAllDeclaredLanguages": {
+        "declaredLanguages": "ru"
+      },
+      "MultilingualStringUsingWithTemplate": {
+        "declaredLanguages": "ru"
+      },
+      "NestedConstructorsInStructureDeclaration": true,
+      "NestedFunctionInParameters": {
+        "allowOneliner": true,
+        "allowedMethodNames": "НСтр,NStr,ПредопределенноеЗначение,PredefinedValue"
+      },
+      "NestedStatements": {
+        "maxAllowedLevel": 4
+      },
+      "NestedTernaryOperator": true,
+      "NonExportMethodsInApiRegion": {
+        "skipAnnotatedMethods": false
+      },
+      "NonStandardRegion": true,
+      "NumberOfOptionalParams": {
+        "maxOptionalParamsCount": 3
+      },
+      "NumberOfParams": {
+        "maxParamsCount": 7
+      },
+      "NumberOfValuesInStructureConstructor": {
+        "maxValuesCount": 3
+      },
+      "OSUsersMethod": true,
+      "OneStatementPerLine": true,
+      "OrderOfParams": true,
+      "OrdinaryAppSupport": true,
+      "PairingBrokenTransaction": true,
+      "ParseError": true,
+      "ProcedureReturnsValue": true,
+      "PublicMethodsDescription": {
+        "checkAllRegion": false
+      },
+      "QueryParseError": true,
+      "QueryToMissingMetadata": true,
+      "RedundantAccessToObject": {
+        "checkRecordSetModule": true,
+        "checkFormModule": true,
+        "checkObjectModule": true
+      },
+      "RefOveruse": true,
+      "RewriteMethodParameter": true,
+      "SameMetadataObjectAndChildNames": true,
+      "ScheduledJobHandler": true,
+      "SelectTopWithoutOrderBy": {
+        "skipSelectTopOne": true
+      },
+      "SelfAssign": true,
+      "SelfInsertion": true,
+      "SemicolonPresence": true,
+      "ServerSideExportFormMethod": true,
+      "SetPermissionsForNewObjects": {
+        "namesFullAccessRole": "FullAccess,ПолныеПрава"
+      },
+      "SetPrivilegedMode": true,
+      "SeveralCompilerDirectives": true,
+      "SpaceAtStartComment": {
+        "commentsAnnotation": "//@,//(c),//©",
+        "useStrictValidation": true
+      },
+      "StyleElementConstructors": true,
+      "TempFilesDir": true,
+      "ThisObjectAssign": true,
+      "TimeoutsInExternalResources": {
+        "analyzeInternetMailProfileZeroTimeout": true
+      },
+      "TransferringParametersBetweenClientAndServer": true,
+      "TryNumber": true,
+      "Typo": {
+        "userWordsToIgnore": "отложенно, мультивалютность",
+        "minWordLength": 4
+      },
+      "UnaryPlusInConcatenation": true,
+      "UnionAll": true,
+      "UnknownPreprocessorSymbol": true,
+      "UnreachableCode": true,
+      "UnsafeSafeModeMethodCall": true,
+      "UnusedLocalMethod": {
+        "attachableMethodPrefixes": "подключаемый_,attachable_"
+      },
+      "UnusedLocalVariable": true,
+      "UnusedParameters": true,
+      "UsageWriteLogEvent": true,
+      "UseLessForEach": true,
+      "UsingCancelParameter": true,
+      "UsingExternalCodeTools": true,
+      "UsingFindElementByString": true,
+      "UsingGoto": true,
+      "UsingHardcodeNetworkAddress": {
+        "searchPopularVersionExclusion": "^(1|2|3|8\\.3|11)\\.",
+        "searchWordsExclusion": "Верси|Version|ЗапуститьПриложение|RunApp|Пространств|Namespace|Драйвер|Driver"
+      },
+      "UsingHardcodePath": {
+        "searchWordsStdPathsUnix": "bin|boot|dev|etc|home|lib|lost\\+found|misc|mnt|media|opt|proc|root|run|sbin|tmp|usr|var"
+      },
+      "UsingHardcodeSecretInformation": {
+        "searchWords": "Пароль|Password"
+      },
+      "UsingModalWindows": {
+        "forceModalityMode": false
+      },
+      "UsingObjectNotAvailableUnix": true,
+      "UsingServiceTag": {
+        "serviceTags": "fixme|!!|mrg|отладка|debug|для\\s*отладки|(\\{\\{|\\}\\})КОНСТРУКТОР_|(\\{\\{|\\}\\})MRG|Вставить\\s*содержимое\\s*обработчика|Paste\\s*handler\\s*content|Insert\\s*handler\\s*code|Insert\\s*handler\\s*content|Insert\\s*handler\\s*contents"
+      },
+      "UsingSynchronousCalls": true,
+      "UsingThisForm": true,
+      "VirtualTableCallWithoutParameters": true,
+      "WrongDataPathForFormElements": true,
+      "WrongHttpServiceHandler": true,
+      "WrongUseFunctionProceedWithCall": true,
+      "WrongUseOfRollbackTransactionMethod": true,
+      "WrongWebServiceHandler": true,
+      "YoLetterUsage": true
+    },
+    "metadata": {
+      "AllFunctionPathMustHaveReturn": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "AssignAliasFieldsInQuery": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "BeginTransactionBeforeTryCatch": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "CachedPublic": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "CanonicalSpellingKeywords": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "CodeBlockBeforeSub": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "CodeOutOfRegion": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "CognitiveComplexity": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "CommandModuleExportMethods": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "CommitTransactionOutsideTryCatch": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "CommonModuleAssign": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "CommonModuleInvalidType": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "CommonModuleMissingAPI": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "CommonModuleNameCached": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "CommonModuleNameClient": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "CommonModuleNameClientServer": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "CommonModuleNameFullAccess": {
+        "type": "SECURITY_HOTSPOT",
+        "severity": "MAJOR"
+      },
+      "CommonModuleNameGlobal": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "CommonModuleNameGlobalClient": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "CommonModuleNameServerCall": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "CommonModuleNameWords": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "CompilationDirectiveLost": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "CompilationDirectiveNeedLess": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "ConsecutiveEmptyLines": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "CrazyMultilineString": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "CreateQueryInCycle": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "CyclomaticComplexity": {
+        "type": "CODE_SMELL",
+        "severity": "CRITICAL"
+      },
+      "DataExchangeLoading": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "DeletingCollectionItem": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "DeprecatedAttributes8312": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "DeprecatedCurrentDate": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "DeprecatedFind": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "DeprecatedMessage": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "DeprecatedMethodCall": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "DeprecatedTypeManagedForm": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "DuplicateRegion": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "DuplicateStringLiteral": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "DuplicatedInsertionIntoCollection": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "EmptyCodeBlock": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "EmptyStatement": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "ExcessiveAutoTestCheck": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "ExecuteExternalCode": {
+        "type": "VULNERABILITY",
+        "severity": "CRITICAL"
+      },
+      "ExecuteExternalCodeInCommonModule": {
+        "type": "SECURITY_HOTSPOT",
+        "severity": "CRITICAL"
+      },
+      "ExportVariables": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "ExtraCommas": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "ForbiddenMetadataName": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "FormDataToValue": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "FullOuterJoinQuery": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "FunctionReturnsSamePrimitive": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "FunctionShouldHaveReturn": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "GetFormMethod": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "GlobalContextMethodCollision8312": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "IdenticalExpressions": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "IfConditionComplexity": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "IfElseDuplicatedCodeBlock": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "IfElseDuplicatedCondition": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "IfElseIfEndsWithElse": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "IncorrectLineBreak": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "IncorrectUseLikeInQuery": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "IncorrectUseOfStrTemplate": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "InvalidCharacterInFile": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "IsInRoleMethod": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "JoinWithSubQuery": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "JoinWithVirtualTable": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "LineLength": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "LogicalOrInTheWhereSectionOfQuery": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "MagicDate": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "MagicNumber": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "MetadataObjectNameLength": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "MethodSize": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "MissedRequiredParameter": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "MissingCodeTryCatchEx": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "MissingCommonModuleMethod": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "MissingEventSubscriptionHandler": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "MissingParameterDescription": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "MissingReturnedValueDescription": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "MissingSpace": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "MissingTemporaryFileDeletion": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "MissingVariablesDescription": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "MultilineStringInQuery": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "MultilingualStringHasAllDeclaredLanguages": {
+        "type": "ERROR",
+        "severity": "MINOR"
+      },
+      "MultilingualStringUsingWithTemplate": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "NestedConstructorsInStructureDeclaration": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "NestedFunctionInParameters": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "NestedStatements": {
+        "type": "CODE_SMELL",
+        "severity": "CRITICAL"
+      },
+      "NestedTernaryOperator": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "NonExportMethodsInApiRegion": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "NonStandardRegion": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "NumberOfOptionalParams": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "NumberOfParams": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "NumberOfValuesInStructureConstructor": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "OSUsersMethod": {
+        "type": "SECURITY_HOTSPOT",
+        "severity": "CRITICAL"
+      },
+      "OneStatementPerLine": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "OrderOfParams": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "OrdinaryAppSupport": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "PairingBrokenTransaction": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "ParseError": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "ProcedureReturnsValue": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "PublicMethodsDescription": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "QueryParseError": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "QueryToMissingMetadata": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "RedundantAccessToObject": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "RefOveruse": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "RewriteMethodParameter": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "SameMetadataObjectAndChildNames": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "ScheduledJobHandler": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "SelectTopWithoutOrderBy": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "SelfAssign": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "SelfInsertion": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "SemicolonPresence": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "ServerSideExportFormMethod": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "SetPermissionsForNewObjects": {
+        "type": "VULNERABILITY",
+        "severity": "CRITICAL"
+      },
+      "SetPrivilegedMode": {
+        "type": "SECURITY_HOTSPOT",
+        "severity": "MAJOR"
+      },
+      "SeveralCompilerDirectives": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "SpaceAtStartComment": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "StyleElementConstructors": {
+        "type": "ERROR",
+        "severity": "MINOR"
+      },
+      "TempFilesDir": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "ThisObjectAssign": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "TimeoutsInExternalResources": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "TransferringParametersBetweenClientAndServer": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "TryNumber": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "Typo": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "UnaryPlusInConcatenation": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "UnionAll": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "UnknownPreprocessorSymbol": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "UnreachableCode": {
+        "type": "ERROR",
+        "severity": "MINOR"
+      },
+      "UnsafeSafeModeMethodCall": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "UnusedLocalMethod": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "UnusedLocalVariable": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "UnusedParameters": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "UsageWriteLogEvent": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "UseLessForEach": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "UsingCancelParameter": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "UsingExternalCodeTools": {
+        "type": "SECURITY_HOTSPOT",
+        "severity": "CRITICAL"
+      },
+      "UsingFindElementByString": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "UsingGoto": {
+        "type": "CODE_SMELL",
+        "severity": "CRITICAL"
+      },
+      "UsingHardcodeNetworkAddress": {
+        "type": "VULNERABILITY",
+        "severity": "CRITICAL"
+      },
+      "UsingHardcodePath": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "UsingHardcodeSecretInformation": {
+        "type": "VULNERABILITY",
+        "severity": "CRITICAL"
+      },
+      "UsingModalWindows": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "UsingObjectNotAvailableUnix": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "UsingServiceTag": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      },
+      "UsingSynchronousCalls": {
+        "type": "CODE_SMELL",
+        "severity": "MAJOR"
+      },
+      "UsingThisForm": {
+        "type": "CODE_SMELL",
+        "severity": "MINOR"
+      },
+      "VirtualTableCallWithoutParameters": {
+        "type": "ERROR",
+        "severity": "MAJOR"
+      },
+      "WrongDataPathForFormElements": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "WrongHttpServiceHandler": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "WrongUseFunctionProceedWithCall": {
+        "type": "ERROR",
+        "severity": "BLOCKER"
+      },
+      "WrongUseOfRollbackTransactionMethod": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "WrongWebServiceHandler": {
+        "type": "ERROR",
+        "severity": "CRITICAL"
+      },
+      "YoLetterUsage": {
+        "type": "CODE_SMELL",
+        "severity": "INFO"
+      }
+    }
+  }
+}

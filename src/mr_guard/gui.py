@@ -3410,21 +3410,9 @@ class MrGuardWindow:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Axioma MR Guard desktop interface")
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    args = parser.parse_args()
-    log_path = APP_DIR / "data" / "mr_guard.log"
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(threadName)s] %(name)s: %(message)s",
-        handlers=[RotatingFileHandler(log_path, maxBytes=2_000_000, backupCount=4, encoding="utf-8")],
-        force=True,
-    )
-    LOGGER.info("GUI started; config=%s", args.config)
-    root = tk.Tk()
-    MrGuardWindow(root, args.config)
-    root.mainloop()
+    from .qt_gui import main as qt_main
+
+    qt_main()
 
 
 if __name__ == "__main__":

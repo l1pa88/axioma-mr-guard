@@ -192,10 +192,11 @@ class GitLabClient:
                 sonar_issues_url = ""
                 if sonar_url:
                     parsed_sonar_url = urllib.parse.urlsplit(sonar_url)
+                    sonar_context_path = parsed_sonar_url.path.removesuffix("/dashboard").rstrip("/")
                     sonar_issues_url = urllib.parse.urlunsplit((
                         parsed_sonar_url.scheme,
                         parsed_sonar_url.netloc,
-                        "/project/issues",
+                        f"{sonar_context_path}/project/issues",
                         urllib.parse.urlencode({
                             "resolved": "false",
                             "id": sonar_project_key,
@@ -217,6 +218,7 @@ class GitLabClient:
                 results.append(
                     LinkedMergeRequest(
                         iid=iid,
+                        author_name=str((item.get("author") or {}).get("name") or (item.get("author") or {}).get("username", "")),
                         sha=str(item.get("sha", "")),
                         title=str(item.get("title", "")),
                         state=state,
@@ -671,6 +673,7 @@ class GitLabClient:
             iid=int(item["iid"]),
             author_id=(int(author["id"]) if author.get("id") is not None else None),
             author_username=str(author.get("username", "")),
+            author_name=str(author.get("name") or author.get("username", "")),
             state=str(item.get("state", "opened")),
             title=str(item.get("title", "")),
             labels=labels,

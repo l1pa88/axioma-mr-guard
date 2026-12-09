@@ -145,6 +145,7 @@ class PollingService:
                 project=self.config.linked_gitlab.name,
                 merge_requests=tuple({
                     "iid": item.iid, "sha": item.sha, "title": item.title,
+                    "author_name": item.author_name,
                     "state": item.state, "updated_at": item.updated_at,
                     "labels": item.labels, "label_styles": item.label_styles,
                     "source_branch": item.source_branch, "web_url": item.web_url,
@@ -386,6 +387,7 @@ class PollingService:
             sha=mr.sha,
             source_branch=mr.source_branch,
             title=mr.title,
+            author_name=mr.author_name,
             description=mr.description,
             milestone=mr.milestone,
             status=status,

@@ -1,5 +1,8 @@
-param(
-    [switch]$SkipNetworkCheck
+﻿param(
+    [switch]$SkipNetworkCheck,
+    [switch]$SkipEdtProbe,
+    [switch]$NoLaunch,
+    [string]$TestRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -7,6 +10,12 @@ $ProgressPreference = 'SilentlyContinue'
 
 function Write-Step([int]$Number, [string]$Title) {
     Write-Host "`n[$Number/5] $Title" -ForegroundColor Cyan
+}
+
+function Get-Sha256([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try { return ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream))).Replace('-', '') }
+    finally { $stream.Dispose() }
 }
 
 function Test-TcpEndpoint([string]$HostName, [int]$Port) {
@@ -19,40 +28,69 @@ function Test-TcpEndpoint([string]$HostName, [int]$Port) {
     finally { $client.Dispose() }
 }
 
+function Get-ExistingEnvironmentValue([string]$Name) {
+    $processValue = [Environment]::GetEnvironmentVariable($Name, 'Process')
+    $userValue = [Environment]::GetEnvironmentVariable($Name, 'User')
+    $machineValue = [Environment]::GetEnvironmentVariable($Name, 'Machine')
+    if (-not [string]::IsNullOrWhiteSpace($userValue)) {
+        if ($processValue -and $processValue -cne $userValue -and $processValue -cne $machineValue) {
+            return [pscustomobject]@{ Value = $processValue; Scope = 'текущего процесса' }
+        }
+        return [pscustomobject]@{ Value = $userValue; Scope = 'пользовательских' }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($machineValue)) {
+        if ($processValue -and $processValue -cne $machineValue) {
+            return [pscustomobject]@{ Value = $processValue; Scope = 'текущего процесса' }
+        }
+        return [pscustomobject]@{ Value = $machineValue; Scope = 'системных' }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($processValue)) {
+        return [pscustomobject]@{ Value = $processValue; Scope = 'текущего процесса' }
+    }
+    return $null
+}
+
 function Read-SecretValue([string]$Name, [string]$Description) {
-    $existing = [Environment]::GetEnvironmentVariable($Name, 'User')
-    if (-not $existing) { $existing = [Environment]::GetEnvironmentVariable($Name, 'Process') }
+    $found = Get-ExistingEnvironmentValue $Name
+    $existing = if ($found) { [string]$found.Value } else { '' }
     if ($existing) {
-        $answer = Read-Host "$Name уже задан. Нажмите Enter, чтобы оставить, или введите R для замены"
-        if ($answer.Trim().ToUpperInvariant() -ne 'R') { return $existing }
+        $masked = if ($existing.Length -le 8) { '••••••••' } else { $existing.Substring(0, 3) + '••••••' + $existing.Substring($existing.Length - 3) }
+        Write-Host "${Name}: найдено значение в $($found.Scope) переменных: $masked" -ForegroundColor Green
+        $answer = Read-Host 'Enter — оставить найденное значение; R — заменить'
+        if ($answer.Trim().ToUpperInvariant() -ne 'R') {
+            [Environment]::SetEnvironmentVariable($Name, $existing, 'Process')
+            return [pscustomobject]@{ Value = $existing; PersistUser = $false }
+        }
+    } else {
+        Write-Host "${Name}: значение не найдено." -ForegroundColor Yellow
     }
     Write-Host $Description -ForegroundColor DarkGray
     $secure = Read-Host "Введите $Name (ввод скрыт; Enter — пропустить)" -AsSecureString
-    if ($secure.Length -eq 0) { return $existing }
+    if ($secure.Length -eq 0) { return [pscustomobject]@{ Value = $existing; PersistUser = $false } }
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
+    try { $value = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+    [Environment]::SetEnvironmentVariable($Name, $value, 'Process')
+    return [pscustomobject]@{ Value = $value; PersistUser = $true }
 }
 
-function Find-Python {
-    $candidates = @(
-        [pscustomobject]@{ Exe = 'py'; Prefix = @('-3.14') },
-        [pscustomobject]@{ Exe = 'py'; Prefix = @('-3.13') },
-        [pscustomobject]@{ Exe = 'py'; Prefix = @('-3.12') },
-        [pscustomobject]@{ Exe = 'py'; Prefix = @('-3.11') },
-        [pscustomobject]@{ Exe = 'python'; Prefix = @() }
-    )
-    foreach ($candidate in $candidates) {
-        $exe = $candidate.Exe
-        $prefix = [string[]]$candidate.Prefix
-        try {
-            $probe = & $exe @prefix -c "import sys, tkinter, tomllib; print(sys.version_info >= (3, 11))" 2>$null
-            if ($LASTEXITCODE -eq 0 -and $probe -match 'True') {
-                return [pscustomobject]@{ Exe = $exe; Prefix = $prefix }
-            }
-        } catch { }
+function Read-SettingValue([string]$Name, [string]$Prompt, [string]$DefaultValue = '') {
+    $found = Get-ExistingEnvironmentValue $Name
+    if ($found) {
+        Write-Host "$Name ($($found.Scope) переменные): $($found.Value)" -ForegroundColor Green
+        $answer = Read-Host 'Enter — оставить это значение; введите новое для перезаписи'
+        if ([string]::IsNullOrWhiteSpace($answer)) {
+            [Environment]::SetEnvironmentVariable($Name, [string]$found.Value, 'Process')
+            return [pscustomobject]@{ Value = [string]$found.Value; PersistUser = $false }
+        }
+        [Environment]::SetEnvironmentVariable($Name, $answer.Trim(), 'Process')
+        return [pscustomobject]@{ Value = $answer.Trim(); PersistUser = $true }
     }
-    return $null
+    Write-Host "${Name}: значение не найдено. Будет предложено значение по умолчанию, если оно есть." -ForegroundColor DarkGray
+    $answer = Read-Host "$Prompt [$DefaultValue]"
+    if ([string]::IsNullOrWhiteSpace($answer)) { $answer = $DefaultValue }
+    if (-not [string]::IsNullOrWhiteSpace($answer)) { [Environment]::SetEnvironmentVariable($Name, $answer.Trim(), 'Process') }
+    return [pscustomobject]@{ Value = $answer.Trim(); PersistUser = -not [string]::IsNullOrWhiteSpace($answer) }
 }
 
 function Set-UserSecret([string]$Name, [string]$Value) {
@@ -65,62 +103,6 @@ function Set-UserSetting([string]$Name, [string]$Value) {
     if ([string]::IsNullOrWhiteSpace($Value)) { return }
     [Environment]::SetEnvironmentVariable($Name, $Value, 'User')
     [Environment]::SetEnvironmentVariable($Name, $Value, 'Process')
-}
-
-function Refresh-ProcessPath {
-    $machinePath = [Environment]::GetEnvironmentVariable('PATH', 'Machine')
-    $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
-    $env:PATH = @($machinePath, $userPath) -join ';'
-}
-
-function Get-Winget {
-    $winget = Get-Command winget -ErrorAction SilentlyContinue
-    if (-not $winget) { throw 'Для автоматической установки зависимостей требуется Windows Package Manager (winget). Установите App Installer из Microsoft Store и повторите запуск.' }
-    return $winget.Source
-}
-
-function Install-WingetPackage([string]$Id, [string]$Label) {
-    $wingetPath = Get-Winget
-    Write-Host "Устанавливаю $Label ($Id)…" -ForegroundColor Yellow
-    & $wingetPath install --id $Id --exact --source winget --silent --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0) { throw "Не удалось установить $Label через winget (код $LASTEXITCODE)." }
-    Refresh-ProcessPath
-}
-
-function Get-Java21Path {
-    $candidates = [System.Collections.Generic.List[string]]::new()
-    $java = Get-Command java -ErrorAction SilentlyContinue
-    if ($java) { $candidates.Add($java.Source) }
-    foreach ($scope in @('Process', 'User', 'Machine')) {
-        $javaHome = [Environment]::GetEnvironmentVariable('JAVA_HOME', $scope)
-        if ($javaHome) { $candidates.Add((Join-Path $javaHome 'bin\java.exe')) }
-    }
-    foreach ($pattern in @(
-        (Join-Path $env:ProgramFiles 'Microsoft\jdk-21*\bin\java.exe'),
-        (Join-Path $env:ProgramFiles 'Eclipse Adoptium\jdk-21*\bin\java.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\Microsoft\jdk-21*\bin\java.exe')
-    )) {
-        Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue | ForEach-Object { $candidates.Add($_.FullName) }
-    }
-    foreach ($path in ($candidates | Select-Object -Unique)) {
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
-        $versionOutput = (& $path -version 2>&1 | Out-String)
-        $match = [regex]::Match($versionOutput, 'version "(?<major>\d+)')
-        if ($match.Success -and [int]$match.Groups['major'].Value -ge 21) { return $path }
-    }
-    return $null
-}
-
-function Get-PowerShell7Path {
-    $candidates = [System.Collections.Generic.List[string]]::new()
-    $command = Get-Command pwsh -ErrorAction SilentlyContinue
-    if ($command) { $candidates.Add($command.Source) }
-    $candidates.Add((Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'))
-    $candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\PowerShell\7\pwsh.exe'))
-    foreach ($path in ($candidates | Select-Object -Unique)) {
-        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
-    }
-    return $null
 }
 
 function Test-EdtCompanion([string]$HealthUrl, [string]$ProjectName) {
@@ -142,11 +124,18 @@ function Get-BslServerDigest {
 
 Write-Host 'Установка Axioma MR Guard' -ForegroundColor White
 Write-Host 'Мастер установит приложение для текущего пользователя Windows, проверит доступность серверов и создаст ярлык.'
-Write-Host 'Токены сохраняются только в пользовательских переменных Windows (HKCU), не в файлах приложения.' -ForegroundColor DarkGray
+$testInstall = -not [string]::IsNullOrWhiteSpace($TestRoot)
+if ($testInstall) {
+    $TestRoot = [IO.Path]::GetFullPath($TestRoot)
+    Write-Host "ТЕСТОВЫЙ РЕЖИМ: внутренние файлы устанавливаются изолированно в $TestRoot" -ForegroundColor Yellow
+    Write-Host 'Пользовательские переменные, ярлыки и основная установка не изменяются.' -ForegroundColor Yellow
+} else {
+    Write-Host 'Токены хранятся во внешних пользовательских переменных Windows, runtime приложения — локально рядом с программой.' -ForegroundColor DarkGray
+}
 
 Write-Step 1 'Проверка сетевой доступности'
 $disableInternalTlsValidation = $false
-if (-not $SkipNetworkCheck) {
+if (-not $testInstall -and -not $SkipNetworkCheck) {
     $endpoints = @(
         @{ Name = 'GitLab Аксиомы'; Host = '192.168.202.254'; Port = 444 },
         @{ Name = 'GitLab АФЛ'; Host = 'afl-gitlab.afl.lan'; Port = 80 },
@@ -161,54 +150,85 @@ if (-not $SkipNetworkCheck) {
     }
     Write-Host 'Проверка выполняется по TCP; отсутствие ответа на ping не считается ошибкой.' -ForegroundColor DarkGray
 }
-Write-Host 'На внутреннем GitLab по IP может использоваться сертификат без подходящего имени. Предпочтителен доверенный сертификат/CA.' -ForegroundColor Yellow
-$tlsAnswer = Read-Host 'Если CA нет, временно отключить проверку сертификата GitLab Аксиомы в этой конфигурации? Только для доверенной сети/VPN [y/N]'
-$disableInternalTlsValidation = $tlsAnswer.Trim().ToLowerInvariant() -in @('y', 'yes', 'д', 'да')
+if (-not $testInstall) {
+    Write-Host 'На внутреннем GitLab по IP может использоваться сертификат без подходящего имени. Предпочтителен доверенный сертификат/CA.' -ForegroundColor Yellow
+    $tlsAnswer = Read-Host 'Если CA нет, временно отключить проверку сертификата GitLab Аксиомы в этой конфигурации? Только для доверенной сети/VPN [y/N]'
+    $disableInternalTlsValidation = $tlsAnswer.Trim().ToLowerInvariant() -in @('y', 'yes', 'д', 'да')
+}
 
 Write-Step 2 'Токены и доступы'
-Write-Host 'Создайте личные токены в профилях соответствующих систем. Мастер не включает значения токенов в конфигурацию или установочный архив.'
-$axiomaToken = Read-SecretValue 'GITLAB_AXIOMA_API_TOKEN' 'GitLab Аксиомы → Профиль → Access Tokens. Для чтения достаточно read_api; для действий записи — api.'
-$aflToken = Read-SecretValue 'GITLAB_TOKEN' 'GitLab заказчика → Профиль → Access Tokens. Для списка MR и pipeline нужен read_api.'
-$sonarToken = Read-SecretValue 'SONARQUBE_API_TOKEN' 'Необязательно: SonarQube → My Account → Security → Generate Token. Нужен для количества замечаний Sonar.'
-$trackerToken = Read-SecretValue 'YANDEX_TRACKER_TOKEN' 'Необязательно: OAuth access token с доступом к Tracker. Client secret приложения вместо access token не подходит.'
-if ([string]::IsNullOrWhiteSpace($axiomaToken)) { throw 'Для установки требуется личный GitLab API-токен Аксиомы.' }
-if ([string]::IsNullOrWhiteSpace($aflToken)) { throw 'Для установки требуется личный GitLab API-токен заказчика.' }
-$orgId = Read-Host 'ID организации Yandex Tracker (Enter — оставить значение в конфигурации)'
-$orgHeader = Read-Host 'Заголовок организации: X-Org-ID или X-Cloud-Org-ID [X-Org-ID]'
-if ([string]::IsNullOrWhiteSpace($orgHeader)) { $orgHeader = 'X-Org-ID' }
-if ($orgHeader -notin @('X-Org-ID', 'X-Cloud-Org-ID')) { throw 'Допустимы только X-Org-ID и X-Cloud-Org-ID.' }
+if ($testInstall) {
+    $axiomaToken = $env:GITLAB_AXIOMA_API_TOKEN
+    $aflToken = $env:GITLAB_TOKEN
+    $sonarToken = $env:SONARQUBE_API_TOKEN
+    $trackerToken = $env:YANDEX_TRACKER_TOKEN
+    $orgId = ''
+    $orgHeader = 'X-Org-ID'
+    Write-Host 'Внешние секреты не копируются и не меняются; тест не запускает интеграционные запросы.' -ForegroundColor DarkGray
+} else {
+    Write-Host 'Создайте личные токены в профилях соответствующих систем. Мастер не включает значения токенов в конфигурацию или установочный архив.'
+    $axiomaSecret = Read-SecretValue 'GITLAB_AXIOMA_API_TOKEN' 'GitLab Аксиомы → Профиль → Access Tokens. Для чтения достаточно read_api; для действий записи — api.'
+    $aflSecret = Read-SecretValue 'GITLAB_TOKEN' 'GitLab заказчика → Профиль → Access Tokens. Для списка MR и pipeline нужен read_api.'
+    $sonarSecret = Read-SecretValue 'SONARQUBE_API_TOKEN' 'Необязательно: SonarQube → My Account → Security → Generate Token. Нужен для количества замечаний Sonar.'
+    $trackerSecret = Read-SecretValue 'YANDEX_TRACKER_TOKEN' 'Необязательно: OAuth access token с доступом к Tracker. Client secret приложения вместо access token не подходит.'
+    $axiomaToken = $axiomaSecret.Value
+    $aflToken = $aflSecret.Value
+    $sonarToken = $sonarSecret.Value
+    $trackerToken = $trackerSecret.Value
+    if ([string]::IsNullOrWhiteSpace($axiomaToken)) { throw 'Для установки требуется личный GitLab API-токен Аксиомы.' }
+    if ([string]::IsNullOrWhiteSpace($aflToken)) { throw 'Для установки требуется личный GitLab API-токен заказчика.' }
+    $orgId = Read-Host 'ID организации Yandex Tracker (Enter — оставить значение в конфигурации)'
+    $orgHeader = Read-Host 'Заголовок организации: X-Org-ID или X-Cloud-Org-ID [X-Org-ID]'
+    if ([string]::IsNullOrWhiteSpace($orgHeader)) { $orgHeader = 'X-Org-ID' }
+    if ($orgHeader -notin @('X-Org-ID', 'X-Cloud-Org-ID')) { throw 'Допустимы только X-Org-ID и X-Cloud-Org-ID.' }
+}
 
 Write-Step 3 'Настройка локального ревью-раннера'
-$defaultProjectRoot = Join-Path $env:USERPROFILE 'git\treasury\src\afl_uh_conf'
-$projectRoot = $defaultProjectRoot
-if (-not (Test-Path -LiteralPath (Join-Path $projectRoot '.git')) -or
-    -not (Test-Path -LiteralPath (Join-Path $projectRoot '.bsl-language-server.json'))) {
-    $projectRoot = Read-Host 'Путь к локальному Git-проекту afl_uh_conf, открытому в EDT (Enter — настроить мониторинг без EDT-части)'
-}
-if (-not [string]::IsNullOrWhiteSpace($projectRoot)) {
-    $projectRoot = [IO.Path]::GetFullPath($projectRoot.Trim('"'))
-    if (-not (Test-Path -LiteralPath (Join-Path $projectRoot '.git')) -or
-        -not (Test-Path -LiteralPath (Join-Path $projectRoot '.bsl-language-server.json'))) {
-        Write-Host 'В папке должны быть Git checkout и .bsl-language-server.json. EDT-ревью будет установлено, но не настроено.' -ForegroundColor Yellow
-        $projectRoot = ''
+if ($testInstall) {
+    $projectRoot = $env:AXIOMA_MR_PROJECT_ROOT
+    $edtProjectName = if ($env:AXIOMA_EDT_PROJECT_NAME) { $env:AXIOMA_EDT_PROJECT_NAME } else { 'afl_uh_conf' }
+    $edtEndpoint = if ($env:AXIOMA_EDT_MCP_ENDPOINT) { $env:AXIOMA_EDT_MCP_ENDPOINT } else { 'http://127.0.0.1:6868/mcp' }
+    $outputRoot = Join-Path $TestRoot 'reports'
+} else {
+    $defaultProjectRoot = Join-Path $env:USERPROFILE 'git\treasury\src\afl_uh_conf'
+    $projectRootSetting = Get-ExistingEnvironmentValue 'AXIOMA_MR_PROJECT_ROOT'
+    if ($projectRootSetting) {
+        $projectRootChoice = Read-SettingValue 'AXIOMA_MR_PROJECT_ROOT' 'Путь к локальному Git-проекту afl_uh_conf, открытому в EDT' $defaultProjectRoot
+    } elseif (Test-Path -LiteralPath (Join-Path $defaultProjectRoot '.git')) {
+        Write-Host "AXIOMA_MR_PROJECT_ROOT: системная/пользовательская переменная не найдена; найден стандартный checkout: $defaultProjectRoot" -ForegroundColor Yellow
+        $projectRootChoice = [pscustomobject]@{ Value = $defaultProjectRoot; PersistUser = $true }
+    } else {
+        $projectRootChoice = Read-SettingValue 'AXIOMA_MR_PROJECT_ROOT' 'Путь к локальному Git-проекту afl_uh_conf, открытому в EDT (Enter — настроить мониторинг без EDT-части)' ''
     }
+    $projectRoot = [string]$projectRootChoice.Value
+    if (-not [string]::IsNullOrWhiteSpace($projectRoot)) {
+        $projectRoot = [IO.Path]::GetFullPath($projectRoot.Trim('"'))
+        if (-not (Test-Path -LiteralPath (Join-Path $projectRoot '.git'))) {
+            Write-Host 'Папка не выглядит как Git checkout. EDT-ревью будет установлено, но не настроено.' -ForegroundColor Yellow
+            $projectRoot = ''
+        }
+    }
+    $edtProjectSetting = Read-SettingValue 'AXIOMA_EDT_PROJECT_NAME' 'Имя проекта в EDT' 'afl_uh_conf'
+    $edtEndpointSetting = Read-SettingValue 'AXIOMA_EDT_MCP_ENDPOINT' 'Адрес EDT MCP Companion' 'http://127.0.0.1:6868/mcp'
+    $defaultOutputRoot = Join-Path $env:USERPROFILE 'Documents\AFL-MR-Reviews'
+    $outputRootSetting = Read-SettingValue 'AXIOMA_MR_OUTPUT_ROOT' 'Папка для отчётов ревью' $defaultOutputRoot
+    $edtProjectName = [string]$edtProjectSetting.Value
+    $edtEndpoint = [string]$edtEndpointSetting.Value
+    $outputRoot = [string]$outputRootSetting.Value
 }
-$edtProjectName = Read-Host 'Имя проекта в EDT [afl_uh_conf]'
-if ([string]::IsNullOrWhiteSpace($edtProjectName)) { $edtProjectName = 'afl_uh_conf' }
-$edtEndpoint = Read-Host 'Адрес EDT MCP Companion [http://127.0.0.1:6868/mcp]'
-if ([string]::IsNullOrWhiteSpace($edtEndpoint)) { $edtEndpoint = 'http://127.0.0.1:6868/mcp' }
 $edtEndpoint = $edtEndpoint.TrimEnd('/')
 if ($edtEndpoint -notmatch '/mcp$') { throw 'Адрес EDT MCP должен оканчиваться на /mcp.' }
 $edtHealthUrl = $edtEndpoint -replace '/mcp$', '/health'
-$outputRoot = Read-Host 'Папка для отчётов ревью [%USERPROFILE%\Documents\AFL-MR-Reviews]'
-if ([string]::IsNullOrWhiteSpace($outputRoot)) { $outputRoot = Join-Path $env:USERPROFILE 'Documents\AFL-MR-Reviews' }
 $outputRoot = [Environment]::ExpandEnvironmentVariables($outputRoot.Trim('"'))
-$edtState = Test-EdtCompanion -HealthUrl $edtHealthUrl -ProjectName $edtProjectName
-if ($edtState.ProjectLoaded) {
-    Write-Host "EDT MCP и проект '$edtProjectName' доступны." -ForegroundColor Green
-} elseif ($edtState.ServiceAvailable) {
-    Write-Host "EDT MCP работает в workspace '$($edtState.Workspace)', но проект '$edtProjectName' там не найден. Откройте этот проект в нужном EDT." -ForegroundColor Yellow
-} else {
+if (-not $SkipEdtProbe) {
+    $edtState = Test-EdtCompanion -HealthUrl $edtHealthUrl -ProjectName $edtProjectName
+    if ($edtState.ProjectLoaded) {
+        Write-Host "EDT MCP и проект '$edtProjectName' доступны." -ForegroundColor Green
+    } elseif ($edtState.ServiceAvailable) {
+        Write-Host "EDT MCP работает в workspace '$($edtState.Workspace)', но проект '$edtProjectName' там не найден." -ForegroundColor Yellow
+    } elseif ($testInstall) {
+        Write-Host 'Внешний EDT MCP пока недоступен; внутренняя установка продолжится без EDT-проверки.' -ForegroundColor Yellow
+    } else {
     Write-Host @"
 EDT MCP недоступен. Установите плагин в 1C:EDT:
   1. Откройте Help → Install New Software…
@@ -220,35 +240,10 @@ EDT MCP недоступен. Установите плагин в 1C:EDT:
 Адрес сервера сохранён: $edtEndpoint
 Инструкция: https://github.com/SeKam68/edt-companion-mcp#установка
 "@ -ForegroundColor Yellow
+    }
 }
 
 Write-Step 4 'Установка зависимостей'
-$python = Find-Python
-if (-not $python) {
-    Install-WingetPackage 'Python.Python.3.14' 'Python 3.14 с Tkinter'
-    $python = Find-Python
-    if (-not $python) { throw 'Python установлен, но не найден в PATH текущего окна. Перезапустите мастер установки.' }
-}
-Write-Host "Python найден: $($python.Exe) $($python.Prefix -join ' ')" -ForegroundColor Green
-
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    Install-WingetPackage 'Git.Git' 'Git for Windows'
-}
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'После установки Git перезапустите мастер.' }
-$pwshPath = Get-PowerShell7Path
-if (-not $pwshPath) {
-    Install-WingetPackage 'Microsoft.PowerShell' 'PowerShell 7'
-    $pwshPath = Get-PowerShell7Path
-}
-if (-not $pwshPath) { throw 'PowerShell 7 не найден после установки.' }
-$javaPath = Get-Java21Path
-if (-not $javaPath) {
-    Install-WingetPackage 'Microsoft.OpenJDK.21' 'Microsoft OpenJDK 21'
-    $javaPath = Get-Java21Path
-}
-if (-not $javaPath) { throw 'Не найден Java 21+. Проверьте завершение установки OpenJDK и повторите запуск мастера.' }
-Write-Host 'Git, PowerShell 7 и Java 21+ готовы.' -ForegroundColor Green
-
 $sourceRoot = if (Test-Path (Join-Path $PSScriptRoot 'src\mr_guard')) {
     $PSScriptRoot
 } else {
@@ -258,26 +253,58 @@ $payloadSource = Join-Path $sourceRoot 'src\mr_guard'
 if (-not (Test-Path (Join-Path $payloadSource '__main__.py'))) {
     throw 'Не найдены файлы приложения. Запускайте мастер из распакованного дистрибутива Axioma MR Guard.'
 }
-$installRoot = Join-Path $env:LOCALAPPDATA 'Programs\AxiomaMRGuard'
-$configRoot = Join-Path $env:APPDATA 'AxiomaMRGuard'
-$dataRoot = Join-Path $env:LOCALAPPDATA 'AxiomaMRGuard'
+$installRoot = if ($testInstall) { Join-Path $TestRoot 'install' } else { Join-Path $env:LOCALAPPDATA 'Programs\AxiomaMRGuard' }
+$configRoot = if ($testInstall) { Join-Path $TestRoot 'config' } else { Join-Path $env:APPDATA 'AxiomaMRGuard' }
+$dataRoot = if ($testInstall) { Join-Path $TestRoot 'data' } else { Join-Path $env:LOCALAPPDATA 'AxiomaMRGuard' }
 New-Item -ItemType Directory -Force -Path $installRoot, $configRoot, $dataRoot | Out-Null
+$runtimeInstaller = Join-Path $sourceRoot 'installer\Install-LocalRuntime.ps1'
+if (-not (Test-Path -LiteralPath $runtimeInstaller -PathType Leaf)) {
+    $runtimeInstaller = Join-Path $sourceRoot 'Install-LocalRuntime.ps1'
+}
+if (-not (Test-Path -LiteralPath $runtimeInstaller -PathType Leaf)) { throw 'В дистрибутиве не найден Install-LocalRuntime.ps1.' }
+Copy-Item -LiteralPath $runtimeInstaller -Destination (Join-Path $installRoot 'Install-LocalRuntime.ps1') -Force
+& $runtimeInstaller -Root $installRoot
+if ($LASTEXITCODE -ne 0) { throw "Установка локального runtime завершилась с кодом $LASTEXITCODE." }
+$venvRoot = Join-Path $installRoot 'venv'
+$venvPython = Join-Path $venvRoot 'Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) { throw 'В локальном runtime не создано окружение приложения.' }
 Copy-Item -Path $payloadSource -Destination $installRoot -Recurse -Force
+$templateForStartup = Join-Path $sourceRoot 'config.example.toml'
+if (-not (Test-Path -LiteralPath $templateForStartup -PathType Leaf)) {
+    throw 'В дистрибутиве отсутствует config.example.toml.'
+}
+Copy-Item -LiteralPath $templateForStartup -Destination (Join-Path $installRoot 'config.example.toml') -Force
+$buildInfoSource = Join-Path $sourceRoot 'build-info.json'
+if (Test-Path -LiteralPath $buildInfoSource -PathType Leaf) {
+    Copy-Item -LiteralPath $buildInfoSource -Destination (Join-Path $installRoot 'build-info.json') -Force
+} else {
+    Write-Host 'В сборке нет build-info.json; автоматическая проверка обновлений будет недоступна до повторной сборки дистрибутива.' -ForegroundColor Yellow
+}
 $runnerSource = Join-Path $sourceRoot 'runner'
 if (-not (Test-Path -LiteralPath (Join-Path $runnerSource 'review-mr-axioma.ps1'))) {
     throw 'В дистрибутиве отсутствует review runner.'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $runnerSource 'bsl-language-server.json'))) {
+    throw 'В дистрибутиве отсутствует встроенный профиль BSL LS runner/bsl-language-server.json.'
 }
 $runnerInstallRoot = Join-Path $installRoot 'runner'
 New-Item -ItemType Directory -Force -Path $runnerInstallRoot | Out-Null
 Copy-Item -Path (Join-Path $runnerSource '*') -Destination $runnerInstallRoot -Force
 
+$runtimeManifestPath = Join-Path $installRoot 'manifest.lock.json'
+$runtimeManifest = Get-Content -LiteralPath $runtimeManifestPath -Raw | ConvertFrom-Json
+$gitPath = [string]$runtimeManifest.git.path
+$pwshPath = [string]$runtimeManifest.powershell.path
+$javaPath = [string]$runtimeManifest.java.path
+$bslVersion = '1.1.0-rc.9'
+$bslJarPath = Join-Path (Join-Path $installRoot 'dependencies') "bsl-language-server-$bslVersion-exec.jar"
+
 $dependencyRoot = Join-Path $installRoot 'dependencies'
 New-Item -ItemType Directory -Force -Path $dependencyRoot | Out-Null
-$bslVersion = '1.1.0-rc.9'
 $bslJarPath = Join-Path $dependencyRoot "bsl-language-server-$bslVersion-exec.jar"
 $expectedBslHash = Get-BslServerDigest
 $existingBslHash = if (Test-Path -LiteralPath $bslJarPath -PathType Leaf) {
-    (Get-FileHash -LiteralPath $bslJarPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    (Get-Sha256 $bslJarPath).ToLowerInvariant()
 } else { '' }
 if ($existingBslHash -ne $expectedBslHash) {
     Write-Host 'Загружаю BSL Language Server 1.1.0-rc.9 (около 130 МБ) с официального GitHub-релиза…' -ForegroundColor Yellow
@@ -288,7 +315,7 @@ if ($existingBslHash -ne $expectedBslHash) {
     try {
         Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/1c-syntax/bsl-language-server/releases/download/v1.1.0-rc.9/bsl-language-server-1.1.0-rc.9-exec.jar' -OutFile $downloadPath
     } finally { $ProgressPreference = $oldProgressPreference }
-    $downloadHash = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $downloadHash = (Get-Sha256 $downloadPath).ToLowerInvariant()
     if ($downloadHash -ne $expectedBslHash) {
         [IO.File]::Delete($downloadPath)
         throw 'SHA-256 BSL Language Server не совпал с опубликованным релизом.'
@@ -324,55 +351,99 @@ if (-not (Test-Path $configPath)) {
     Write-Host "Существующая конфигурация сохранена: $configPath" -ForegroundColor Yellow
 }
 
-Set-UserSecret 'GITLAB_AXIOMA_API_TOKEN' $axiomaToken
-Set-UserSecret 'GITLAB_TOKEN' $aflToken
-Set-UserSecret 'SONARQUBE_API_TOKEN' $sonarToken
-Set-UserSecret 'YANDEX_TRACKER_TOKEN' $trackerToken
-
-$runnerSettings = @{
-    AXIOMA_MR_REVIEW_SCRIPT = Join-Path $runnerInstallRoot 'review-mr-axioma.ps1'
-    AXIOMA_MR_ANNOTATION_UPLOAD_SCRIPT = Join-Path $runnerInstallRoot 'upload-mr-annotations.ps1'
-    AXIOMA_MR_BSL_JAR = $bslJarPath
-    AXIOMA_MR_JAVA_PATH = $javaPath
-    AXIOMA_MR_POWERSHELL = $pwshPath
-    AXIOMA_MR_OUTPUT_ROOT = $outputRoot
-    AXIOMA_EDT_MCP_ENDPOINT = $edtEndpoint
-    AXIOMA_EDT_MCP_HEALTH_URL = $edtHealthUrl
-    AXIOMA_EDT_PROJECT_NAME = $edtProjectName
+if (-not $testInstall) {
+    if ($axiomaSecret.PersistUser) { Set-UserSecret 'GITLAB_AXIOMA_API_TOKEN' $axiomaToken }
+    if ($aflSecret.PersistUser) { Set-UserSecret 'GITLAB_TOKEN' $aflToken }
+    if ($sonarSecret.PersistUser) { Set-UserSecret 'SONARQUBE_API_TOKEN' $sonarToken }
+    if ($trackerSecret.PersistUser) { Set-UserSecret 'YANDEX_TRACKER_TOKEN' $trackerToken }
+    if (-not [string]::IsNullOrWhiteSpace($projectRoot) -and $projectRootChoice.PersistUser) { Set-UserSetting 'AXIOMA_MR_PROJECT_ROOT' $projectRoot }
+    if ($edtEndpointSetting.PersistUser) {
+        Set-UserSetting 'AXIOMA_EDT_MCP_ENDPOINT' $edtEndpoint
+        Set-UserSetting 'AXIOMA_EDT_MCP_HEALTH_URL' $edtHealthUrl
+    }
+    if ($edtProjectSetting.PersistUser) { Set-UserSetting 'AXIOMA_EDT_PROJECT_NAME' $edtProjectName }
+    if ($outputRootSetting.PersistUser) { Set-UserSetting 'AXIOMA_MR_OUTPUT_ROOT' $outputRoot }
 }
-if (-not [string]::IsNullOrWhiteSpace($projectRoot)) { $runnerSettings.AXIOMA_MR_PROJECT_ROOT = $projectRoot }
-foreach ($setting in $runnerSettings.GetEnumerator()) { Set-UserSetting $setting.Key $setting.Value }
 
 $launcher = Join-Path $installRoot 'AxiomaMRGuard.cmd'
-$pythonArgs = ($python.Prefix -join ' ')
+$gitBin = Split-Path -Parent $gitPath
+$pwshBin = Split-Path -Parent $pwshPath
+$javaBin = Split-Path -Parent $javaPath
+$testModeLine = if ($testInstall) { 'set "AXIOMA_MR_GUARD_TEST_MODE=1"' } else { '' }
+$outputRootLine = if ($testInstall) { "set `"AXIOMA_MR_OUTPUT_ROOT=$outputRoot`"" } else { '' }
 $launcherText = @"
 @echo off
 setlocal
+set "PATH=$gitBin;$pwshBin;$javaBin;$venvRoot\Scripts;%PATH%"
+set "AXIOMA_MR_GIT_PATH=$gitPath"
+set "AXIOMA_MR_POWERSHELL=$pwshPath"
+set "AXIOMA_MR_JAVA_PATH=$javaPath"
+set "AXIOMA_MR_BSL_JAR=$bslJarPath"
+set "AXIOMA_MR_REVIEW_SCRIPT=$runnerInstallRoot\review-mr-axioma.ps1"
+set "AXIOMA_MR_ANNOTATION_UPLOAD_SCRIPT=$runnerInstallRoot\upload-mr-annotations.ps1"
+set "AXIOMA_EDT_MCP_HEALTH_URL=$edtHealthUrl"
+$outputRootLine
+$testModeLine
 set "PYTHONPATH=$installRoot"
+set "STARTUP_LOG=$dataRoot\startup.log"
 cd /d "$installRoot"
-"$($python.Exe)" $pythonArgs -m mr_guard.gui --config "$configPath"
+if not exist "$venvPython" (
+  echo Local runtime is missing. Restoring it...
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$installRoot\Install-LocalRuntime.ps1" -Root "$installRoot"
+  if errorlevel 1 (
+    echo Failed to restore the local runtime. Run the installer again.
+    pause
+    exit /b 1
+  )
+)
+"$venvPython" -c "import PySide6.QtQuick" >nul 2>nul
+if errorlevel 1 (
+  echo Qt Quick is missing or damaged. Restoring local runtime...
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$installRoot\Install-LocalRuntime.ps1" -Root "$installRoot"
+  if errorlevel 1 (
+    echo Failed to repair the local runtime. Run the installer again.
+    pause
+    exit /b 1
+  )
+)
+"$venvPython" -m mr_guard.qt_gui --config "$configPath" %* >> "%STARTUP_LOG%" 2>&1
+if errorlevel 1 (
+  echo Axioma MR Guard failed to start. Diagnostic output:
+  type "%STARTUP_LOG%"
+  echo.
+  echo Log file: "%STARTUP_LOG%"
+  pause
+  exit /b 1
+)
 endlocal
 "@
 Set-Content -LiteralPath $launcher -Value $launcherText -Encoding ASCII
-$desktop = [Environment]::GetFolderPath('Desktop')
-$shortcutPath = Join-Path $desktop 'Axioma MR Guard.lnk'
-$shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = $launcher
-$shortcut.WorkingDirectory = $installRoot
-$shortcut.Description = 'Мониторинг MR Аксиомы и АФЛ'
-$shortcut.Save()
+$shortcutPath = ''
+if (-not $testInstall) {
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $shortcutPath = Join-Path $desktop 'Axioma MR Guard.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($shortcutPath)
+    $shortcut.TargetPath = $launcher
+    $shortcut.WorkingDirectory = $installRoot
+    $shortcut.Description = 'Мониторинг MR Аксиомы и АФЛ'
+    $shortcut.Save()
+}
 
 Write-Step 5 'Завершение и запуск'
 Write-Host "Приложение установлено: $installRoot" -ForegroundColor Green
 Write-Host "Конфигурация: $configPath" -ForegroundColor Green
-Write-Host "Ярлык создан на рабочем столе: $shortcutPath" -ForegroundColor Green
 Write-Host "Раннеры и правила: $runnerInstallRoot" -ForegroundColor Green
 Write-Host "Java: $javaPath; PowerShell 7: $pwshPath" -ForegroundColor Green
 Write-Host "BSL Language Server: $bslJarPath" -ForegroundColor Green
+if ($shortcutPath) { Write-Host "Ярлык создан на рабочем столе: $shortcutPath" -ForegroundColor Green }
 if ([string]::IsNullOrWhiteSpace($projectRoot)) {
     Write-Host 'EDT-часть не привязана к рабочей копии. Заполните AXIOMA_MR_PROJECT_ROOT в пользовательских переменных Windows после клонирования проекта.' -ForegroundColor Yellow
 }
-Write-Host 'Для запуска закройте и заново откройте приложение, чтобы оно получило новые переменные среды.'
-$launchNow = Read-Host 'Запустить приложение сейчас? [Y/n]'
-if ($launchNow -notmatch '^(n|нет)$') { Start-Process -FilePath $launcher -WindowStyle Hidden }
+if (-not $testInstall) {
+    Write-Host 'Системные инструменты не менялись. Перезапуск оболочки для обновления PATH не требуется.'
+    if (-not $NoLaunch) {
+        $launchNow = Read-Host 'Запустить приложение сейчас? [Y/n]'
+        if ($launchNow -notmatch '^(n|нет)$') { Start-Process -FilePath $launcher -WindowStyle Hidden }
+    }
+}

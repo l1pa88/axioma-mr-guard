@@ -22,7 +22,8 @@ param(
     [switch]$ConfirmEdtReview,
     [switch]$SkipCertificateValidation,
     [string]$JavaPath = $env:AXIOMA_MR_JAVA_PATH,
-    [string]$BslJarPath = $env:AXIOMA_MR_BSL_JAR
+    [string]$BslJarPath = $env:AXIOMA_MR_BSL_JAR,
+    [string]$BslConfigPath
 )
 
 Set-StrictMode -Version Latest
@@ -34,7 +35,8 @@ if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
     throw 'Set AXIOMA_MR_PROJECT_ROOT to the local afl_uh_conf Git checkout opened in EDT.'
 }
 $ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot)
-if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot '.git'))) {
+$gitRoot = & git -C $ProjectRoot rev-parse --show-toplevel 2>$null
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($gitRoot | Out-String).Trim())) {
     throw "ProjectRoot is not a Git checkout: $ProjectRoot"
 }
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
@@ -68,7 +70,11 @@ if ([string]::IsNullOrWhiteSpace($BslJarPath)) {
 } else {
     $bslJarPath = $BslJarPath
 }
-$configPath = Join-Path $ProjectRoot '.bsl-language-server.json'
+$configPath = if ([string]::IsNullOrWhiteSpace($BslConfigPath)) {
+    Join-Path $PSScriptRoot 'bsl-language-server.json'
+} else {
+    [IO.Path]::GetFullPath($BslConfigPath)
+}
 $sonarRulesPath = Join-Path $ProjectRoot '.codex-rules\sonar-profile-rules.md'
 
 $aflRuleMetadata = @{}
@@ -570,7 +576,7 @@ if ($mrUri.Scheme -notin @('http', 'https')) {
 $mrIid = [int]$Matches.iid
 
 if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
-    throw "BSL LS configuration not found: $configPath"
+    throw "Bundled BSL LS profile not found next to the review runner: $configPath"
 }
 if (-not $javaPath -or -not (Test-Path -LiteralPath $javaPath -PathType Leaf)) {
     throw 'Java runtime was not found; pass -JavaPath to a supported Java executable.'
@@ -1397,7 +1403,7 @@ if ($downloadedCount -eq 0) {
 $reportLines.Add('Анализ не запускался: изменённых BSL-файлов нет. Остальные типы файлов этим скриптом не анализируются.')
 }
 else {
-    $reportLines.Add("- Запущен BSL LS 1.1.0-rc.9 с проектным профилем из .bsl-language-server.json.")
+    $reportLines.Add("- Запущен BSL LS 1.1.0-rc.9 с профилем приложения runner/bsl-language-server.json.")
     $reportLines.Add("- Всего диагностик в скачанных файлах: $($diagnostics.Count).")
     $reportLines.Add("- Рассматриваются как замечания: $($diagnosticsForReview.Count); распознано корректных контекстных исключений: $($ignoredDiagnostics.Count).")
     $reportLines.Add("- С базой MR сравнено BSL-файлов: $baselineAnalyzedCount; новых диагностик со строкой вне diff: $($baselineNewOutsideFindings.Count).")

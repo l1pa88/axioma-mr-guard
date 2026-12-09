@@ -24,6 +24,7 @@ class MergeRequest:
     requires_manual_rebase: bool
     description: str = ""
     milestone: str = ""
+    author_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class LinkedMergeRequest:
     milestone: str = ""
     detailed_merge_status: str = ""
     requires_manual_rebase: bool = False
+    author_name: str = ""
 
 
 @dataclass(frozen=True)
