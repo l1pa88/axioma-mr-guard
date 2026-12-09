@@ -13,8 +13,6 @@ class ProjectConfig:
     base_url: str
     project_id: str
     token_env: str
-    verify_tls: bool
-    ca_bundle: str | None
     audit_labels: tuple[str, ...]
     extension_label: str
     failure_label: str
@@ -31,8 +29,6 @@ class LinkedGitLabConfig:
     base_url: str
     project_id: str
     token_env: str
-    verify_tls: bool
-    ca_bundle: str | None
     label: str
 
 
@@ -91,10 +87,6 @@ def load_config(path: Path) -> ServiceConfig:
                 project_id=str(item["project_id"]),
                 project_path=str(item.get("project_path", "")).strip("/"),
                 token_env=str(item["token_env"]),
-                # Internal GitLab is intentionally used without certificate validation.
-                # TLS controls were removed from the installer and settings UI.
-                verify_tls=False,
-                ca_bundle=None,
                 audit_labels=audit_labels,
                 extension_label=str(item.get("extension_label", "!Расширение")),
                 failure_label=str(item.get("failure_label", "3- Аудит не пройден")),
@@ -122,8 +114,6 @@ def load_config(path: Path) -> ServiceConfig:
             base_url=str(linked_item["base_url"]).rstrip("/"),
             project_id=str(linked_item["project_id"]),
             token_env=str(linked_item["token_env"]),
-            verify_tls=False,
-            ca_bundle=None,
             label=str(linked_item.get("label", "ФН КАЗ")),
         )
     tracker_item = raw.get("tracker")

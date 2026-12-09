@@ -3,11 +3,10 @@
 Review an Axioma GitLab merge request using read-only GitLab API requests.
 
 .DESCRIPTION
-Requires GITLAB_AXIOMA_API_TOKEN with read_api scope. TLS validation is enabled by default.
-Use -SkipCertificateValidation only for the trusted internal Axioma GitLab endpoint with its untrusted certificate.
+Requires GITLAB_AXIOMA_API_TOKEN with read_api scope.
 
 .EXAMPLE
-.\review-mr-axioma.ps1 'https://gitlab.example.org/group/project/-/merge_requests/123' -SkipEdt -SkipCertificateValidation
+.\review-mr-axioma.ps1 'https://gitlab.example.org/group/project/-/merge_requests/123' -SkipEdt
 #>
 [CmdletBinding()]
 param(
@@ -20,7 +19,6 @@ param(
 
     [switch]$SkipEdt,
     [switch]$ConfirmEdtReview,
-    [switch]$SkipCertificateValidation,
     [string]$JavaPath = $env:AXIOMA_MR_JAVA_PATH,
     [string]$BslJarPath = $env:AXIOMA_MR_BSL_JAR,
     [string]$BslConfigPath
@@ -107,10 +105,7 @@ function Invoke-GitLabGet {
     $maxAttempts = 3
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         try {
-            if ($SkipCertificateValidation) {
-                return Invoke-RestMethod -Uri $Uri -Headers $script:gitLabHeaders -Method Get -TimeoutSec 60 -SkipCertificateCheck
-            }
-            return Invoke-RestMethod -Uri $Uri -Headers $script:gitLabHeaders -Method Get -TimeoutSec 60
+            return Invoke-RestMethod -Uri $Uri -Headers $script:gitLabHeaders -Method Get -TimeoutSec 60 -SkipCertificateCheck
         }
         catch {
             $requestError = $_
@@ -157,13 +152,8 @@ function Save-GitLabRepositoryBlob {
     $destinationDirectory = Split-Path -Parent $DestinationPath
     New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
     $blobUri = "$script:apiRoot/projects/$script:projectId/repository/blobs/$($blobEntry.id)/raw"
-    if ($SkipCertificateValidation) {
-        Invoke-WebRequest -Uri $blobUri -Headers $script:gitLabHeaders -Method Get `
-            -TimeoutSec 60 -OutFile $DestinationPath -SkipCertificateCheck
-    } else {
-        Invoke-WebRequest -Uri $blobUri -Headers $script:gitLabHeaders -Method Get `
-            -TimeoutSec 60 -OutFile $DestinationPath
-    }
+    Invoke-WebRequest -Uri $blobUri -Headers $script:gitLabHeaders -Method Get `
+        -TimeoutSec 60 -OutFile $DestinationPath -SkipCertificateCheck
     return [IO.Path]::GetFullPath($DestinationPath)
 }
 
@@ -253,6 +243,52 @@ function Get-DiffLineSets {
         Hunk = $hunkLines
         ContextOldByNew = $contextOldByNew
     }
+}
+
+function Get-DiffExcerpt {
+    param(
+        [Parameter(Mandatory = $true)][string]$DiffText,
+        [Parameter(Mandatory = $true)][int]$TargetLine,
+        [int]$Context = 3
+    )
+
+    $lines = [regex]::Split($DiffText, '\r?\n')
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        if ($lines[$index] -notmatch '^@@ -\d+(?:,\d+)? \+(?<newStart>\d+)(?:,\d+)? @@') { continue }
+        $header = $lines[$index]
+        $newLine = [int]$Matches.newStart
+        $records = [System.Collections.Generic.List[object]]::new()
+        $targetIndex = -1
+        for ($cursor = $index + 1; $cursor -lt $lines.Count; $cursor++) {
+            $line = $lines[$cursor]
+            if ($line -match '^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@') { break }
+            if ($line.StartsWith('+')) {
+                $records.Add([PSCustomObject]@{ Text = $line; NewLine = $newLine })
+                if ($newLine -eq $TargetLine) { $targetIndex = $records.Count - 1 }
+                $newLine++
+            }
+            elseif ($line.StartsWith('-')) {
+                $records.Add([PSCustomObject]@{ Text = $line; NewLine = $newLine })
+            }
+            elseif ($line.StartsWith(' ')) {
+                $records.Add([PSCustomObject]@{ Text = $line; NewLine = $newLine })
+                if ($newLine -eq $TargetLine -and $targetIndex -lt 0) { $targetIndex = $records.Count - 1 }
+                $newLine++
+            }
+        }
+        if ($targetIndex -lt 0) { continue }
+        $from = [Math]::Max(0, $targetIndex - $Context)
+        $to = [Math]::Min($records.Count - 1, $targetIndex + $Context)
+        $excerpt = [System.Collections.Generic.List[string]]::new()
+        $excerpt.Add($header)
+        for ($recordIndex = $from; $recordIndex -le $to; $recordIndex++) {
+            $excerpt.Add([string]$records[$recordIndex].Text)
+        }
+        if ($from -gt 0) { $excerpt.Insert(1, '…') }
+        if ($to -lt $records.Count - 1) { $excerpt.Add('…') }
+        return ($excerpt -join "`n")
+    }
+    return ''
 }
 
 function Find-AddedDuplicateLiteralLine {
@@ -600,10 +636,6 @@ if (-not (Test-Path -LiteralPath $bslJarPath -PathType Leaf)) {
     throw "BSL Language Server jar not found: $bslJarPath"
 }
 
-if ($SkipCertificateValidation) {
-    Write-Warning 'TLS certificate validation is disabled for this process. Use only on the trusted internal Axioma network.'
-    [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-}
 $token = Get-UserGitLabToken
 $script:gitLabHeaders = @{ 'PRIVATE-TOKEN' = $token }
 $apiRoot = $mrUri.GetLeftPart([UriPartial]::Authority) + '/api/v4'
@@ -701,11 +733,7 @@ foreach ($change in $changesResponse.changes) {
     $blobUri = "$apiRoot/projects/$projectId/repository/blobs/$($blobEntry.id)/raw"
 
     try {
-        if ($SkipCertificateValidation) {
-            Invoke-WebRequest -Uri $blobUri -Headers $script:gitLabHeaders -Method Get -TimeoutSec 60 -OutFile $localPath -SkipCertificateCheck
-        } else {
-            Invoke-WebRequest -Uri $blobUri -Headers $script:gitLabHeaders -Method Get -TimeoutSec 60 -OutFile $localPath
-        }
+        Invoke-WebRequest -Uri $blobUri -Headers $script:gitLabHeaders -Method Get -TimeoutSec 60 -OutFile $localPath -SkipCertificateCheck
     }
     catch {
         throw "Could not download changed file $candidatePath from source ref $sourceRef."
@@ -1337,6 +1365,13 @@ $summaryAnnotations = @(
         }
     }
 )
+foreach ($note in (@($inlineAnnotations) + @($summaryAnnotations))) {
+    if ($note.type -ne 'diff_note' -or [string]::IsNullOrWhiteSpace([string]$note.file)) { continue }
+    $repositoryPath = ([string]$note.file).Replace('\', '/')
+    if (-not $effectiveDiffByRepositoryPath.ContainsKey($repositoryPath)) { continue }
+    $excerpt = Get-DiffExcerpt -DiffText ([string]$effectiveDiffByRepositoryPath[$repositoryPath]) -TargetLine ([int]$note.line)
+    if ($excerpt) { $note | Add-Member -NotePropertyName diffExcerpt -NotePropertyValue $excerpt -Force }
+}
 $annotationExport = [PSCustomObject]@{
     schemaVersion = 1
     project = $projectPath
@@ -1344,9 +1379,13 @@ $annotationExport = [PSCustomObject]@{
         iid = [int]$mrIid
         url = [string]$MergeRequestUrl
         title = [string]$mr.title
+        state = [string]$mr.state
+        sourceBranch = [string]$mr.source_branch
+        targetBranch = [string]$mr.target_branch
         baseSha = [string]$mr.diff_refs.base_sha
         startSha = [string]$mr.diff_refs.start_sha
         headSha = [string]$mr.diff_refs.head_sha
+        stateFingerprint = ''
     }
     analysis = [PSCustomObject]@{
         bslLs = 'completed'
@@ -1356,6 +1395,18 @@ $annotationExport = [PSCustomObject]@{
     diffNotes = @($inlineAnnotations | Where-Object { $_.type -eq 'diff_note' }) + @($summaryAnnotations | Where-Object { $_.type -eq 'diff_note' })
     mrNotes = @($inlineAnnotations | Where-Object { $_.type -ne 'diff_note' }) + @($summaryAnnotations | Where-Object { $_.type -ne 'diff_note' })
 }
+$stateParts = @(
+    [string]$projectPath
+    [string]$mrIid
+    [string]$mr.state
+    [string]$mr.source_branch
+    [string]$mr.target_branch
+    [string]$mr.diff_refs.base_sha
+    [string]$mr.diff_refs.start_sha
+    [string]$mr.diff_refs.head_sha
+)
+$stateBytes = [Text.Encoding]::UTF8.GetBytes([string]::Join("`n", [string[]]$stateParts))
+$annotationExport.mergeRequest.stateFingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stateBytes)).ToLowerInvariant()
 $annotationsPath = Join-Path $outputDir 'gitlab-annotations.json'
 $annotationExport | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $annotationsPath -Encoding UTF8
 $mrTitle = Escape-MarkdownCell ([string]$mr.title)
@@ -1363,6 +1414,7 @@ $reportLines = [System.Collections.Generic.List[string]]::new()
 $reportLines.Add("# Локальное ревью МР !$mrIid - $mrTitle")
 $reportLines.Add('')
 $reportLines.Add("- URL: $MergeRequestUrl")
+$reportLines.Add("- Состояние MR (SHA-256): $($annotationExport.mergeRequest.stateFingerprint)")
 $reportLines.Add("- Автор: $((Escape-MarkdownCell ([string]$mr.author.name)))")
 $reportLines.Add("- Source → target: $((Escape-MarkdownCell ([string]$mr.source_branch))) → $((Escape-MarkdownCell ([string]$mr.target_branch)))")
 $reportLines.Add("- Состояние: $((Escape-MarkdownCell ([string]$mr.state)))")

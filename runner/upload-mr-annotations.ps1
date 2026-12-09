@@ -62,15 +62,14 @@ function Invoke-AflReviewApi {
         [Parameter(Mandatory = $true)][string]$Uri,
         [Parameter(Mandatory = $true)][hashtable]$Headers,
         [Parameter(Mandatory = $true)][ValidateSet('Get','Post')][string]$Method,
-        [AllowNull()][hashtable]$Body,
-        [switch]$SkipCertificateCheck
+        [AllowNull()][hashtable]$Body
     )
     $parameters = @{ Uri = $Uri; Headers = $Headers; Method = $Method; TimeoutSec = 60 }
     if ($PSBoundParameters.ContainsKey('Body')) {
         $parameters.Body = $Body
         $parameters.ContentType = 'application/x-www-form-urlencoded'
     }
-    if ($SkipCertificateCheck) { $parameters.SkipCertificateCheck = $true }
+    $parameters.SkipCertificateCheck = $true
     try {
         Invoke-RestMethod @parameters
     }
@@ -164,7 +163,7 @@ if ($isAxioma) {
     $writeToken = $env:GITLAB_WRITE_TOKEN
     if ([string]::IsNullOrWhiteSpace($writeToken)) { throw 'Apply requires a separate GITLAB_WRITE_TOKEN with permission to create MR discussions.' }
 }
-$currentMr = Invoke-AflReviewApi -Uri $mrApi -Headers $readHeaders -Method Get -SkipCertificateCheck:$isAxioma
+$currentMr = Invoke-AflReviewApi -Uri $mrApi -Headers $readHeaders -Method Get
 if ([string]$currentMr.diff_refs.head_sha -ne [string]$export.mergeRequest.headSha) {
     throw 'MR HEAD has changed since analysis. Regenerate the review and annotation export before uploading.'
 }
@@ -179,7 +178,7 @@ if (-not $ConfirmUpload) {
 
 $writeHeaders = @{ 'PRIVATE-TOKEN' = $writeToken }
 $discussionsUri = "$mrApi/discussions"
-$existing = @(Invoke-AflReviewApi -Uri "${discussionsUri}?per_page=100" -Headers $readHeaders -Method Get -SkipCertificateCheck:$isAxioma)
+$existing = @(Invoke-AflReviewApi -Uri "${discussionsUri}?per_page=100" -Headers $readHeaders -Method Get)
 $existingBodies = @($existing | ForEach-Object { $_.notes | ForEach-Object { [string]$_.body } })
 foreach ($note in $notes) {
     $marker = Get-AnnotationMarker -Note $note
@@ -212,7 +211,7 @@ foreach ($note in $notes) {
         throw 'Diff note must include position.new_line or position.old_line.'
     }
     }
-    $created = Invoke-AflReviewApi -Uri $discussionsUri -Headers $writeHeaders -Method Post -Body $form -SkipCertificateCheck:$isAxioma
+    $created = Invoke-AflReviewApi -Uri $discussionsUri -Headers $writeHeaders -Method Post -Body $form
     $kind = if ($note.type -eq 'diff_note') { 'inline diff discussion' } else { 'general MR discussion' }
     Write-Host "Created $kind $($created.id)"
 }

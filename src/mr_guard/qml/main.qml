@@ -21,6 +21,8 @@ ApplicationWindow {
     property real aflExpandedWidth: 620
     property string activeTable: "axioma"
     property var tableViewSnapshots: ({})
+    property var tableRestorePending: ({axioma: false, afl: false})
+    property var tableRestoreSerial: ({axioma: 0, afl: 0})
     property string contextAxiomaIid: ""
     property string contextAxiomaUrl: ""
     property string contextAxiomaTitle: ""
@@ -28,15 +30,20 @@ ApplicationWindow {
     property string contextAflSonarUrl: ""
     property string contextAflPipelineUrl: ""
     property string directorySettingKey: ""
+    property string fileSettingKey: ""
     property var settingsValues: ({})
     function chooseDirectory(key) {
         directorySettingKey = key
         directoryPicker.currentFolder = backend.directoryUrl(String(settingsValues[key] || ""))
         directoryPicker.open()
     }
+    function chooseFile(key) {
+        fileSettingKey = key
+        filePicker.open()
+    }
     property var settingsGroups: [
         [
-            {key:"poll_interval",label:"Интервал опроса, сек"}, {key:"log_level",label:"Уровень журнала"}, {key:"database_path",label:"Файл базы состояния"},
+            {key:"poll_interval",label:"Интервал опроса, сек"}, {key:"log_level",label:"Уровень журнала"}, {key:"database_path",label:"Файл базы состояния",type:"file"},
             {key:"axioma_name",label:"Имя подключения"}, {key:"axioma_url",label:"Адрес GitLab Аксиомы"},
             {key:"axioma_project_id",label:"ID проекта Аксиомы"}, {key:"axioma_project_path",label:"Путь проекта GitLab"},
             {key:"audit_labels",label:"Метки запуска аудита (через запятую)"}, {key:"extension_label",label:"Метка расширения"},
@@ -76,6 +83,8 @@ ApplicationWindow {
     ]
 
     function captureTablePosition(side) {
+        if (tableRestorePending[side])
+            return
         const list = side === "axioma" ? mrList : aflList
         let anchorIndex = list.indexAt(1, 1)
         if (anchorIndex < 0)
@@ -86,13 +95,25 @@ ApplicationWindow {
             anchorIid: anchorIndex >= 0 ? backend.visibleIidAt(side, anchorIndex) : "",
             anchorOffset: anchorItem ? anchorItem.y - list.contentY : 0
         }
+        tableRestorePending[side] = true
     }
 
     function restoreTablePosition(side) {
+        tableRestoreSerial[side] = Number(tableRestoreSerial[side] || 0) + 1
+        const timer = side === "axioma" ? axiomaRestoreTimer : aflRestoreTimer
+        timer.restart()
+    }
+
+    function applyTablePosition(side) {
         const snapshot = tableViewSnapshots[side]
-        if (!snapshot)
+        const serial = tableRestoreSerial[side]
+        if (!snapshot) {
+            tableRestorePending[side] = false
             return
+        }
         Qt.callLater(function() {
+            if (tableRestoreSerial[side] !== serial)
+                return
             const list = side === "axioma" ? mrList : aflList
             const selectedIndex = snapshot.selectedIid.length > 0
                     ? backend.visibleIndexByIid(side, snapshot.selectedIid) : -1
@@ -107,6 +128,8 @@ ApplicationWindow {
             } else if (selectedIndex >= 0) {
                 list.positionViewAtIndex(selectedIndex, ListView.Contain)
             }
+            tableViewSnapshots[side] = null
+            tableRestorePending[side] = false
         })
     }
 
@@ -162,6 +185,20 @@ ApplicationWindow {
         target: aflModel
         function onModelAboutToBeReset() { window.captureTablePosition("afl") }
         function onModelReset() { window.restoreTablePosition("afl") }
+    }
+
+    Timer {
+        id: axiomaRestoreTimer
+        interval: 180
+        repeat: false
+        onTriggered: window.applyTablePosition("axioma")
+    }
+
+    Timer {
+        id: aflRestoreTimer
+        interval: 180
+        repeat: false
+        onTriggered: window.applyTablePosition("afl")
     }
 
     Menu {
@@ -239,7 +276,7 @@ ApplicationWindow {
                 required property string markerColor
                 width: Math.max(0, stageFilterList.width - 20)
                 text: label
-                checked: label === "Все этапы"
+                checked: label === "Все метки"
                         ? mrModel.stageFilterValues.length === 0
                         : mrModel.stageFilterValues.indexOf(label) >= 0
                 onToggled: mrModel.toggleStageFilter(label)
@@ -362,7 +399,7 @@ ApplicationWindow {
         anchors.fill: parent
         anchors.margins: 20
         anchors.bottomMargin: 8
-        spacing: 14
+        spacing: 8
 
         Rectangle {
             Layout.fillWidth: true
@@ -390,7 +427,7 @@ ApplicationWindow {
                     text: mrModel.stateFilterSummary
                     onClicked: stateFilterPopup.open()
                 }
-                Label { text: "Этап"; color: "#536177"; font.pixelSize: 12 }
+                Label { text: "Метка"; color: "#536177"; font.pixelSize: 12 }
                 Button {
                     id: stageFilterButton
                     implicitWidth: 210
@@ -483,8 +520,9 @@ ApplicationWindow {
                             required property bool linked
                             required property bool doubtfulLink
                             required property int index
+                            readonly property bool reviewing: backend.runnerReviewRunning && backend.runnerIid === iid
                             width: mrList.width; height: 43
-                            color: index === mrList.currentIndex ? "#dce8f7" : rowColor
+                            color: reviewing ? "#e4f0ff" : (index === mrList.currentIndex ? "#dce8f7" : rowColor)
                             MouseArea {
                                 anchors.fill: parent
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -516,6 +554,15 @@ ApplicationWindow {
                                     ToolTip.text: title; ToolTip.visible: titleMouse.containsMouse
                                     MouseArea { id: titleMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onPressed: { mrList.forceActiveFocus(); mrList.currentIndex = index; backend.selectAxioma(index) } onClicked: backend.openUrl(url) }
                                 }
+                            }
+                            Item {
+                                width: 20; height: 20
+                                anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                                visible: reviewing
+                                z: 5
+                                RotationAnimator on rotation { from: 0; to: 360; duration: 850; loops: Animation.Infinite; running: parent.visible }
+                                Rectangle { anchors.fill: parent; radius: width / 2; color: "transparent"; border.color: "#9bbbe0"; border.width: 2 }
+                                Rectangle { width: 6; height: 6; radius: 3; anchors.horizontalCenter: parent.horizontalCenter; y: 1; color: "#1769aa" }
                             }
                         }
                         Label { anchors.centerIn: parent; visible: mrList.count === 0; text: "MR Аксиомы не загружены"; color: "#8792a2" }
@@ -646,31 +693,65 @@ ApplicationWindow {
             }
 
         }
-        Label { Layout.fillWidth: true; text: backend.runnerStatus; color: backend.runnerError.length ? "#a23b43" : "#748197"; elide: Text.ElideRight; visible: backend.runnerStatus !== "Раннер не запускался"; MouseArea { anchors.fill: parent; onClicked: runnerDetails.open() } }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: backend.runnerRunning || backend.cachedReviewAvailable
+                     || (backend.runnerStatus !== "Раннер не запускался"
+                         && (!backend.runnerStatus.startsWith("Ревью завершилось") || backend.runnerResultMatchesSelection))
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: backend.runnerRunning
+                      ? ((backend.runnerPublishing ? "Публикация: " : "Ревью: ") + backend.runnerStep)
+                      : (backend.cachedReviewAvailable ? backend.cachedReviewStatus
+                      : (backend.runnerStatus.startsWith("Ревью завершилось") && backend.runnerResultMatchesSelection
+                         ? (backend.runnerError.length ? "Результат ревью · ошибка" : "Результат ревью")
+                         : backend.runnerStatus))
+                color: !backend.runnerRunning && backend.runnerError.length && backend.runnerStatus.startsWith("Ревью завершилось") ? "#76243b" : "#1a5fb4"
+                font.pixelSize: 14
+                font.bold: backend.runnerRunning
+                font.underline: !backend.runnerRunning && (backend.cachedReviewAvailable || (backend.runnerStatus.startsWith("Ревью завершилось") && backend.runnerResultMatchesSelection))
+                elide: Text.ElideRight
+                ToolTip.visible: runnerStatusHover.containsMouse
+                ToolTip.text: backend.runnerRunning ? backend.runnerStep : (backend.cachedReviewAvailable ? "Открыть сохранённый результат ревью" : backend.runnerStatus)
+                MouseArea {
+                    id: runnerStatusHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: !backend.runnerRunning && (backend.cachedReviewAvailable || (backend.runnerStatus.startsWith("Ревью завершилось") && backend.runnerResultMatchesSelection))
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        if (backend.cachedReviewAvailable) backend.openCachedReview()
+                        runnerDetails.open()
+                    }
+                }
+            }
+            Label { text: backend.runnerElapsed; visible: backend.runnerReviewRunning; color: "#2863a5"; font.bold: true; font.pixelSize: 14; font.family: "Consolas" }
+        }
         Label {
             id: updateStatus
             Layout.fillWidth: true
             text: updateManager.statusText
             color: updateManager.updateAvailable ? "#986b12" : "#8993a1"
             elide: Text.ElideRight
-            font.pixelSize: 11
+            font.pixelSize: 12
             ToolTip.visible: updateHover.containsMouse
             ToolTip.text: updateManager.statusText
             MouseArea { id: updateHover; anchors.fill: parent; hoverEnabled: true }
         }
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 3
+            spacing: 2
 
         RowLayout {
             Layout.fillWidth: true
-            Label { text: "Связи и зависимости"; color: "#738096"; font.pixelSize: 11 }
+            Label { text: "Связи и зависимости"; color: "#53657d"; font.pixelSize: 13 }
             Label {
                 id: relationLabel
                 Layout.fillWidth: true
                 text: backend.relationText
-                color: backend.relationUrl.length ? "#1769aa" : "#738096"
-                font.pixelSize: 11
+                color: backend.relationUrl.length ? "#1769aa" : "#53657d"
+                font.pixelSize: 13
                 font.underline: relationMouse.containsMouse && backend.relationUrl.length > 0
                 elide: Text.ElideRight
                 ToolTip.text: text
@@ -689,13 +770,13 @@ ApplicationWindow {
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 24
+            Layout.preferredHeight: 28
             spacing: 6
-            Label { Layout.preferredWidth: 130; text: "Метки выбранного MR"; color: "#738096"; font.pixelSize: 11; elide: Text.ElideRight }
+            Label { Layout.preferredWidth: 130; text: "Метки выбранного MR"; color: "#53657d"; font.pixelSize: 13; elide: Text.ElideRight }
             Flickable {
                 id: selectedLabelsFlick
                 Layout.fillWidth: true
-                Layout.preferredHeight: 24
+                Layout.preferredHeight: 28
                 contentWidth: selectedChipRow.implicitWidth
                 contentHeight: height
                 clip: true
@@ -709,12 +790,12 @@ ApplicationWindow {
                         model: backend.selectedLabelStyles
                         delegate: Rectangle {
                             required property var modelData
-                            width: selectedChip.implicitWidth + 14
-                            height: 22
+                            width: selectedChip.implicitWidth + 18
+                            height: 26
                             radius: 4
                             color: modelData.background
                             anchors.verticalCenter: parent.verticalCenter
-                            Label { id: selectedChip; anchors.centerIn: parent; text: modelData.name; color: modelData.foreground; font.pixelSize: 10 }
+                            Label { id: selectedChip; anchors.centerIn: parent; text: modelData.name; color: modelData.foreground; font.pixelSize: 12; font.bold: true }
                         }
                     }
                 }
@@ -722,8 +803,8 @@ ApplicationWindow {
             Label {
                 Layout.preferredWidth: 160
                 text: backend.relatedLabelCaption
-                color: "#738096"
-                font.pixelSize: 11
+                color: "#53657d"
+                font.pixelSize: 13
                 elide: Text.ElideRight
                 visible: backend.relatedLabelStyles.length > 0
             }
@@ -731,7 +812,7 @@ ApplicationWindow {
                 id: relatedLabelsFlick
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Layout.preferredHeight: 24
+                Layout.preferredHeight: 28
                 contentWidth: linkedChipRow.implicitWidth
                 contentHeight: height
                 clip: true
@@ -746,12 +827,12 @@ ApplicationWindow {
                         model: backend.relatedLabelStyles
                         delegate: Rectangle {
                             required property var modelData
-                            width: linkedChip.implicitWidth + 14
-                            height: 22
+                            width: linkedChip.implicitWidth + 18
+                            height: 26
                             radius: 4
                             color: modelData.background
                             anchors.verticalCenter: parent.verticalCenter
-                            Label { id: linkedChip; anchors.centerIn: parent; text: modelData.name; color: modelData.foreground; font.pixelSize: 10 }
+                            Label { id: linkedChip; anchors.centerIn: parent; text: modelData.name; color: modelData.foreground; font.pixelSize: 12; font.bold: true }
                         }
                     }
                 }
@@ -817,6 +898,8 @@ ApplicationWindow {
             Label { Layout.preferredWidth: 255; text: fieldData.label + (fieldData.type === "secret" && window.settingsValues[fieldData.status] ? "  • задан" : ""); color: "#526176"; wrapMode: Text.WordWrap }
             TextField {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 520
+                Layout.preferredWidth: 760
                 text: fieldData.type === "secret" ? "" : String(window.settingsValues[fieldData.key] || "")
                 placeholderText: fieldData.type === "secret" ? "Оставьте пустым, чтобы сохранить текущий токен" : ""
                 echoMode: fieldData.type === "secret" ? TextInput.Password : TextInput.Normal
@@ -845,6 +928,8 @@ ApplicationWindow {
             Label { Layout.preferredWidth: 255; text: fieldData.label; color: "#526176"; wrapMode: Text.WordWrap }
             TextField {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 420
+                Layout.preferredWidth: 620
                 text: String(window.settingsValues[fieldData.key] || "")
                 selectByMouse: true
                 onTextEdited: window.settingsValues[fieldData.key] = text
@@ -853,12 +938,30 @@ ApplicationWindow {
         }
     }
 
+    Component {
+        id: fileSettingEditor
+        RowLayout {
+            property var fieldData: ({})
+            Layout.fillWidth: true
+            Label { Layout.preferredWidth: 255; text: fieldData.label; color: "#526176"; wrapMode: Text.WordWrap }
+            TextField {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 420
+                Layout.preferredWidth: 620
+                text: String(window.settingsValues[fieldData.key] || "")
+                selectByMouse: true
+                onTextEdited: window.settingsValues[fieldData.key] = text
+            }
+            Button { text: "Обзор…"; onClicked: window.chooseFile(fieldData.key) }
+        }
+    }
+
     Dialog {
         id: settingsDialog
         title: "Настройки приложения"
         modal: true
         anchors.centerIn: parent
-        width: Math.min(window.width - 48, 1280)
+        width: Math.min(window.width - 48, 1380)
         height: Math.min(window.height - 70, 760)
         standardButtons: Dialog.Save | Dialog.Cancel
         onAccepted: backend.saveSettings(window.settingsValues)
@@ -885,16 +988,19 @@ ApplicationWindow {
                         required property var modelData
                         clip: true
                         ColumnLayout {
-                            width: parent.width
+                            width: Math.max(parent.width, 1100)
                             spacing: 6
                             Repeater {
                                 model: modelData
                                 delegate: Loader {
                                     required property var modelData
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: 1060
+                                    Layout.preferredWidth: 1200
                                     property var field: modelData
                                     sourceComponent: modelData.type === "bool" ? boolSettingEditor
-                                        : (modelData.type === "directory" ? directorySettingEditor : textSettingEditor)
+                                        : (modelData.type === "directory" ? directorySettingEditor
+                                        : (modelData.type === "file" ? fileSettingEditor : textSettingEditor))
                                     onLoaded: item.fieldData = field
                                 }
                             }
@@ -902,7 +1008,7 @@ ApplicationWindow {
                     }
                 }
             }
-            Label { Layout.fillWidth: true; text: "Проверка TLS-сертификата GitLab отключена согласно настройке организации. Изменение адресов и правил применяется после перезапуска мониторинга."; color: "#64748b"; font.pixelSize: 11; wrapMode: Text.WordWrap }
+            Label { Layout.fillWidth: true; text: "Изменение адресов и правил применяется после перезапуска мониторинга."; color: "#64748b"; font.pixelSize: 11; wrapMode: Text.WordWrap }
         }
     }
 
@@ -912,6 +1018,17 @@ ApplicationWindow {
         onAccepted: {
             const values = Object.assign({}, window.settingsValues)
             values[window.directorySettingKey] = backend.localPathFromUrl(selectedFolder)
+            window.settingsValues = values
+        }
+    }
+
+    FileDialog {
+        id: filePicker
+        title: "Выберите файл базы состояния"
+        nameFilters: ["Базы SQLite (*.sqlite3 *.sqlite *.db)", "Все файлы (*)"]
+        onAccepted: {
+            const values = Object.assign({}, window.settingsValues)
+            values[window.fileSettingKey] = backend.localPathFromUrl(selectedFile)
             window.settingsValues = values
         }
     }
@@ -974,6 +1091,36 @@ ApplicationWindow {
                             Button { text: "Сохранить"; onClicked: { environmentManager.saveSecret(modelData, secretValue.text); secretValue.clear() } }
                         }
                     }
+                    ProgressBar {
+                        Layout.fillWidth: true
+                        visible: environmentManager.repairRunning
+                        indeterminate: true
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: environmentManager.repairRunning
+                        text: environmentManager.repairStep
+                        color: "#245b48"
+                        font.bold: true
+                        wrapMode: Text.Wrap
+                    }
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 190
+                        visible: environmentManager.repairRunning || environmentManager.repairLog.length > 0
+                        clip: true
+                        TextArea {
+                            id: repairLogView
+                            text: environmentManager.repairLog
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            font.family: "Consolas"
+                            font.pixelSize: 11
+                            background: Rectangle { color: "#f8fafc"; border.color: "#cbd3de"; radius: 3 }
+                            onTextChanged: cursorPosition = length
+                        }
+                    }
                 }
             }
             Label { Layout.fillWidth: true; text: "Секреты хранятся в пользовательских переменных Windows. Python, Qt, Git, PowerShell, Java и BSL LS устанавливаются в локальный каталог приложения с проверкой контрольных сумм."; wrapMode: Text.WordWrap; color: "#738096"; font.pixelSize: 11 }
@@ -1003,28 +1150,155 @@ ApplicationWindow {
 
     Dialog {
         id: runnerDetails
-        title: backend.runnerStatus
+        title: backend.runnerPublishing ? "Публикация замечаний в MR" : (backend.runnerRunning ? "Ход ревью" : "Результат ревью")
         modal: true
         anchors.centerIn: parent
-        width: Math.min(window.width - 80, 900)
-        height: Math.min(window.height - 80, 700)
+        width: Math.min(window.width - 80, 1080)
+        height: Math.min(window.height - 60, 780)
         standardButtons: Dialog.Close
         ColumnLayout {
             anchors.fill: parent
             spacing: 10
-            Label { Layout.fillWidth: true; text: backend.runnerError.length ? backend.runnerError : backend.runnerStatus; wrapMode: Text.WordWrap; color: backend.runnerError.length ? "#9e3038" : "#344258" }
-            Label { text: "Вывод раннера"; font.bold: true; color: "#526176" }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { Layout.fillWidth: true; text: backend.runnerPublishing ? "Отправляю выбранные замечания…" : (backend.runnerError.length ? backend.runnerError : backend.runnerStatus); wrapMode: Text.WordWrap; color: backend.runnerError.length ? "#76243b" : "#344258"; font.bold: true }
+                Label { text: "Время: " + backend.runnerElapsed; color: "#2863a5"; font.bold: true }
+            }
+            ProgressBar { Layout.fillWidth: true; visible: backend.runnerRunning; indeterminate: true }
+            Label { Layout.fillWidth: true; visible: backend.runnerRunning; text: backend.runnerStep; wrapMode: Text.WordWrap; color: "#526176" }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: !backend.runnerReviewRunning
+                spacing: 5
+                Label { Layout.fillWidth: true; text: backend.runnerResultHeadline; color: backend.runnerResultColor; font.bold: true; wrapMode: Text.WordWrap }
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 150
+                    visible: backend.runnerPublicationPreview.length > 0
+                    clip: true
+                    TextArea {
+                        text: backend.runnerPublicationPreview
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.Wrap
+                        color: backend.runnerResultColor
+                        font.pixelSize: 12
+                        background: Rectangle { color: "#fbfcfe"; border.color: "#e1e6ee"; radius: 3 }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Button { text: "Опубликовать замечания в MR"; enabled: backend.runnerCanPublish; onClicked: publishNotesDialog.open() }
+                    Label { Layout.fillWidth: true; text: backend.runnerPublishStatus; color: backend.runnerPublishError ? "#76243b" : "#64748b"; wrapMode: Text.WordWrap }
+                }
+            }
+            Label { text: backend.runnerReviewRunning ? "Ход ревью" : "Техническая информация"; font.bold: true; color: "#526176" }
             ScrollView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                TextArea { text: backend.runnerLog; readOnly: true; wrapMode: TextEdit.NoWrap; font.family: "Consolas"; selectByMouse: true }
+                TextArea {
+                    id: runnerLogView
+                    text: backend.runnerReportText.length > 0 ? backend.runnerReportText : backend.runnerLog
+                    readOnly: true
+                    wrapMode: TextEdit.Wrap
+                    font.family: "Consolas"
+                    selectByMouse: true
+                    onTextChanged: cursorPosition = length
+                }
             }
         }
     }
 
-    Connections {
-        target: backend
-        function onRunnerChanged() { if (backend.runnerError.length) runnerDetails.open() }
+    Dialog {
+        id: publishNotesDialog
+        title: "Выбор замечаний для публикации"
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(window.width * 0.94, 1680)
+        height: Math.min(window.height * 0.92, 1050)
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: "Все замечания включены по умолчанию. Снимите отметки у тех, которые не нужно публиковать. Для inline-замечаний показан фрагмент diff."
+                wrapMode: Text.WordWrap
+                color: "#526176"
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: backend.runnerBlockedNoteCount > 0
+                text: "Не включено: " + backend.runnerBlockedNoteCount + " спорных замечаний, требующих сверки правил."
+                wrapMode: Text.WordWrap
+                color: "#76243b"
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Button { text: "Установить все"; onClicked: backend.selectAllRunnerNotes(true) }
+                Button { text: "Снять все"; onClicked: backend.selectAllRunnerNotes(false) }
+                Button { text: "Только inline"; onClicked: backend.selectOnlyRunnerInline() }
+                Label { Layout.fillWidth: true; text: "Отмечено: " + backend.runnerSelectedNoteCount + " из " + backend.runnerNotes.length; horizontalAlignment: Text.AlignRight; color: "#64748b" }
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                ColumnLayout {
+                    width: parent.width
+                    Repeater {
+                        model: backend.runnerNotes
+                        delegate: Rectangle {
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            implicitHeight: noteCard.implicitHeight + 20
+                            color: index % 2 === 0 ? "#f8fafc" : "#ffffff"
+                            border.color: "#d8dee8"
+                            radius: 4
+                            ColumnLayout {
+                                id: noteCard
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                spacing: 4
+                                CheckBox {
+                                    Layout.fillWidth: true
+                                    checked: modelData.selected
+                                    text: (index + 1) + ". " + (modelData.inDiff ? "В diff · inline" : "Вне diff · общее замечание") + " · [" + modelData.severity + "] " + modelData.rule
+                                    onClicked: backend.setRunnerNoteSelected(index, checked)
+                                }
+                                Label { Layout.fillWidth: true; text: modelData.location; color: "#64748b"; wrapMode: Text.Wrap }
+                                TextArea {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 190
+                                    visible: modelData.inDiff && modelData.diffExcerpt.length > 0
+                                    text: modelData.diffHtml
+                                    textFormat: TextEdit.RichText
+                                    readOnly: true
+                                    selectByMouse: true
+                                    wrapMode: TextEdit.NoWrap
+                                    font.family: "Consolas"
+                                    font.pixelSize: 11
+                                    color: "#c8d1df"
+                                    background: Rectangle { color: "#171b22"; border.color: "#303946"; radius: 3 }
+                                }
+                                Label { Layout.fillWidth: true; text: modelData.body; color: "#28364a"; wrapMode: Text.Wrap }
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: "Отмена"; onClicked: publishNotesDialog.close() }
+                Button {
+                    text: "Опубликовать выбранные (" + backend.runnerSelectedNoteCount + ")"
+                    enabled: backend.runnerSelectedNoteCount > 0 && !backend.runnerPublishing
+                    highlighted: true
+                    onClicked: { publishNotesDialog.close(); backend.publishRunnerNotes() }
+                }
+            }
+        }
     }
 
     Connections {

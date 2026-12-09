@@ -57,16 +57,7 @@ class GitLabClient:
         self.max_attempts = max(1, max_attempts)
         self.cancel_event = cancel_event
         self.api_root = f"{config.base_url}/api/v4"
-        if config.ca_bundle:
-            self.ssl_context = ssl.create_default_context(cafile=config.ca_bundle)
-        elif config.verify_tls:
-            self.ssl_context = ssl.create_default_context()
-        else:
-            self.ssl_context = ssl._create_unverified_context()
-            LOGGER.warning(
-                "TLS certificate verification is disabled for GitLab project %s",
-                config.name,
-            )
+        self.ssl_context = ssl._create_unverified_context()
 
     def list_merge_requests(self) -> list[MergeRequest]:
         try:
@@ -95,6 +86,26 @@ class GitLabClient:
                 break
             url = f"{self.api_root}{path}?{params}&page={urllib.parse.quote(next_page)}"
         return results
+
+    def get_merge_request_review_state(self, iid: int) -> dict[str, str]:
+        """Fetch the current diff identity used to validate a saved review report."""
+        project = urllib.parse.quote(self.config.project_id, safe="")
+        path = f"{self.api_root}/projects/{project}/merge_requests/{int(iid)}"
+        response = self._request("GET", path)
+        item = response.data
+        if not isinstance(item, dict):
+            raise GitLabApiError(f"Unexpected response while reading MR !{iid}")
+        diff_refs = item.get("diff_refs") or {}
+        return {
+            "iid": str(item.get("iid", iid)),
+            "state": str(item.get("state", "")),
+            "source_branch": str(item.get("source_branch", "")),
+            "target_branch": str(item.get("target_branch", "")),
+            "sha": str(item.get("sha", "")),
+            "base_sha": str(diff_refs.get("base_sha", "")),
+            "start_sha": str(diff_refs.get("start_sha", "")),
+            "head_sha": str(diff_refs.get("head_sha", "")),
+        }
 
     def list_linked_merge_requests(self, label: str) -> list[LinkedMergeRequest]:
         """Load open counterpart MRs with one exact project label and their AFLT references."""

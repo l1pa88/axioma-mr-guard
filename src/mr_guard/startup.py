@@ -28,12 +28,14 @@ class StartupEnvironment(QObject):
         self.config_path = config_path
         self._checking = False
         self._repair_running = False
+        self._repair_log = ""
+        self._repair_step = ""
         self._summary = "Проверяю окружение…"
         self._details = ""
         self._missing_secrets: list[str] = []
         self._missing_settings: list[dict[str, str]] = []
         self._issues: list[str] = []
-        self._repair_available = (self.app_dir / "Install-LocalRuntime.ps1").is_file()
+        self._repair_available = self._runtime_installer_path() is not None
         self._sync_user_environment()
 
     @Property(bool, notify=changed)
@@ -43,6 +45,14 @@ class StartupEnvironment(QObject):
     @Property(bool, notify=changed)
     def repairRunning(self) -> bool:
         return self._repair_running
+
+    @Property(str, notify=changed)
+    def repairLog(self) -> str:
+        return self._repair_log
+
+    @Property(str, notify=changed)
+    def repairStep(self) -> str:
+        return self._repair_step
 
     @Property(bool, notify=changed)
     def hasIssues(self) -> bool:
@@ -82,6 +92,8 @@ class StartupEnvironment(QObject):
         if self._repair_running:
             return
         self._repair_running = True
+        self._repair_log = ""
+        self._repair_step = "Подготовка локального установщика…"
         self._summary = "Устанавливаю отсутствующие зависимости…"
         self.changed.emit()
         threading.Thread(target=self._repair_worker, daemon=True, name="mr-guard-environment-repair").start()
@@ -143,6 +155,7 @@ class StartupEnvironment(QObject):
                 text=True,
                 timeout=5,
                 check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
             )
         except (OSError, subprocess.TimeoutExpired):
             result = None
@@ -254,7 +267,7 @@ class StartupEnvironment(QObject):
         self._missing_secrets = list(dict.fromkeys(missing_secrets))
         self._missing_settings = missing_settings
         self._issues = issues
-        self._repair_available = (self.app_dir / "Install-LocalRuntime.ps1").is_file()
+        self._repair_available = self._runtime_installer_path() is not None
         self._checking = False
         self._summary = "Окружение готово" if not issues else f"Нужно настроить: {len(issues)} пункт(а/ов)"
         self._details = "\n".join(f"• {item}" for item in issues) if issues else "Все обязательные зависимости и настройки найдены."
@@ -264,8 +277,8 @@ class StartupEnvironment(QObject):
     def _repair_worker(self) -> None:
         errors: list[str] = []
         try:
-            runtime_installer = self.app_dir / "Install-LocalRuntime.ps1"
-            if not runtime_installer.is_file():
+            runtime_installer = self._runtime_installer_path()
+            if runtime_installer is None:
                 errors.append("В дистрибутиве не найден локальный установщик runtime. Запустите установщик MR Guard повторно.")
             else:
                 powershell = self._find_pwsh() or shutil.which("powershell.exe") or shutil.which("powershell")
@@ -273,13 +286,37 @@ class StartupEnvironment(QObject):
                     errors.append("Не найден Windows PowerShell для восстановления runtime.")
                 else:
                     self._set_status("Восстанавливаю локальные Python, Qt, Git, PowerShell, Java и BSL LS…")
-                    result = subprocess.run(
+                    process = subprocess.Popen(
                         [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(runtime_installer), "-Root", str(self.app_dir)],
-                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800, check=False,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, encoding="utf-8", errors="replace", bufsize=1,
                         env=self._runtime_environment(),
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
                     )
-                    if result.returncode:
-                        errors.append(f"Восстановление локального runtime завершилось с кодом {result.returncode}. {(result.stdout + result.stderr)[-2000:]}")
+                    timed_out = threading.Event()
+
+                    def stop_after_timeout() -> None:
+                        timed_out.set()
+                        if process.poll() is None:
+                            try:
+                                process.kill()
+                            except OSError:
+                                pass
+
+                    timeout_timer = threading.Timer(1800, stop_after_timeout)
+                    timeout_timer.daemon = True
+                    timeout_timer.start()
+                    try:
+                        if process.stdout is not None:
+                            for line in process.stdout:
+                                self._append_repair_line(line)
+                    finally:
+                        timeout_timer.cancel()
+                    return_code = process.wait()
+                    if timed_out.is_set():
+                        errors.append("Восстановление остановлено по тайм-ауту (30 минут). Последние сообщения установки показаны выше.")
+                    elif return_code:
+                        errors.append(f"Восстановление локального runtime завершилось с кодом {return_code}.")
             jar = self._find_bsl_jar()
             if not jar:
                 errors.append("BSL Language Server не восстановлен.")
@@ -308,6 +345,21 @@ class StartupEnvironment(QObject):
         jar = self._find_bsl_jar()
         if jar:
             os.environ.setdefault("AXIOMA_MR_BSL_JAR", str(jar))
+
+    def _runtime_installer_path(self) -> Path | None:
+        candidates = (
+            self.app_dir / "Install-LocalRuntime.ps1",
+            self.app_dir / "installer" / "Install-LocalRuntime.ps1",
+        )
+        return next((path for path in candidates if path.is_file()), None)
+
+    def _append_repair_line(self, value: str) -> None:
+        line = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value).replace("\r", "").strip()
+        if not line:
+            return
+        self._repair_step = line[:240]
+        self._repair_log = (self._repair_log + line + "\n")[-24000:]
+        self.changed.emit()
         runner = self._runner_script()
         if runner:
             os.environ.setdefault("AXIOMA_MR_REVIEW_SCRIPT", str(runner))
@@ -402,7 +454,7 @@ class StartupEnvironment(QObject):
 
     def _find_pwsh(self) -> str | None:
         local = self.app_dir / "tools" / "powershell" / "pwsh.exe"
-        if (self.app_dir / "Install-LocalRuntime.ps1").is_file():
+        if self._runtime_installer_path() is not None:
             return str(local) if local.is_file() else None
         candidates = [os.environ.get("AXIOMA_MR_POWERSHELL", "").strip(), shutil.which("pwsh") or ""]
         candidates.extend((
@@ -413,7 +465,7 @@ class StartupEnvironment(QObject):
 
     def _find_java21(self) -> str | None:
         local_java = [str(path) for path in (self.app_dir / "tools" / "java").glob("**/bin/java.exe")]
-        if (self.app_dir / "Install-LocalRuntime.ps1").is_file():
+        if self._runtime_installer_path() is not None:
             candidates = local_java
         else:
             candidates = [*local_java, os.environ.get("AXIOMA_MR_JAVA_PATH", "").strip(), shutil.which("java") or ""]
@@ -428,7 +480,10 @@ class StartupEnvironment(QObject):
             if not Path(candidate).is_file():
                 continue
             try:
-                probe = subprocess.run([candidate, "-version"], capture_output=True, text=True, timeout=8, check=False)
+                probe = subprocess.run(
+                    [candidate, "-version"], capture_output=True, text=True, timeout=8, check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+                )
             except (OSError, subprocess.TimeoutExpired):
                 continue
             match = re.search(r'version\s+"(?P<major>\d+)', probe.stdout + probe.stderr)
@@ -438,13 +493,13 @@ class StartupEnvironment(QObject):
 
     def _find_git(self) -> str | None:
         local = self.app_dir / "tools" / "git" / "cmd" / "git.exe"
-        if (self.app_dir / "Install-LocalRuntime.ps1").is_file():
+        if self._runtime_installer_path() is not None:
             return str(local) if local.is_file() else None
         return os.environ.get("AXIOMA_MR_GIT_PATH", "").strip() or shutil.which("git")
 
     def _find_bsl_jar(self) -> Path | None:
         local_jar = str(self.app_dir / "dependencies" / f"bsl-language-server-{BSL_VERSION}-exec.jar")
-        if (self.app_dir / "Install-LocalRuntime.ps1").is_file():
+        if self._runtime_installer_path() is not None:
             paths = [local_jar]
         else:
             paths = [local_jar, os.environ.get("AXIOMA_MR_BSL_JAR", "").strip(), str(Path.home() / "AppData/Roaming/Code/User/globalStorage/1c-syntax.language-1c-bsl" / f"bsl-language-server/v{BSL_VERSION}/bsl-language-server/app/bsl-language-server-{BSL_VERSION}-exec.jar")]
@@ -466,7 +521,7 @@ class StartupEnvironment(QObject):
 
     def _runner_script(self) -> Path | None:
         local_runner = str(self.app_dir / "runner" / "review-mr-axioma.ps1")
-        if (self.app_dir / "Install-LocalRuntime.ps1").is_file():
+        if self._runtime_installer_path() is not None:
             values = [local_runner]
         else:
             values = [local_runner, os.environ.get("AXIOMA_MR_REVIEW_SCRIPT", "").strip(), str(Path.home() / "Scripts" / "review-mr-axioma.ps1")]

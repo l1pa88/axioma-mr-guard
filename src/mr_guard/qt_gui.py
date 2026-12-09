@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import difflib
+import hashlib
+import html
+import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -10,13 +14,14 @@ import shutil
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 try:
-    from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject, Property, QTimer, QUrl, Qt, Signal, Slot
+    from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject, Property, QSettings, QTimer, QUrl, Qt, Signal, Slot
     from PySide6.QtGui import QDesktopServices, QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine
 except ModuleNotFoundError as error:
@@ -40,6 +45,67 @@ DEFAULT_CONFIG = APP_DIR / "config.toml"
 LOGGER = logging.getLogger("mr_guard.qt_gui")
 SECRET_NAMES = {"GITLAB_AXIOMA_API_TOKEN", "GITLAB_TOKEN", "SONARQUBE_API_TOKEN", "YANDEX_TRACKER_TOKEN"}
 CHECK_NAMES = ("mr_title", "branch_name", "milestone", "pipeline", "tested_after_change", "sonar_gate", "sonar_issues", "discussions", "rebase", "squash", "tracker")
+
+
+def _render_diff_excerpt_html(diff_excerpt: str) -> str:
+    """Render unified diff with GitLab/VS Code style rows and word-level changes."""
+    lines = diff_excerpt.splitlines()
+    rendered: list[str] = []
+
+    def escaped(text: str) -> str:
+        return html.escape(text, quote=True).replace(" ", "&nbsp;")
+
+    def changed_pair(old: str, new: str) -> tuple[str, str]:
+        matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+        old_parts: list[str] = []
+        new_parts: list[str] = []
+        for operation, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+            old_text = old[old_start:old_end]
+            new_text = new[new_start:new_end]
+            if operation == "equal":
+                old_parts.append(escaped(old_text))
+                new_parts.append(escaped(new_text))
+            else:
+                if old_text:
+                    old_parts.append(f'<span style="background-color:#6b2635;color:#ffd9df">{escaped(old_text)}</span>')
+                if new_text:
+                    new_parts.append(f'<span style="background-color:#1d603f;color:#d7ffe5">{escaped(new_text)}</span>')
+        return "".join(old_parts), "".join(new_parts)
+
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.startswith("-") and not line.startswith("---"):
+            removed: list[str] = []
+            added: list[str] = []
+            while index < len(lines) and lines[index].startswith("-") and not lines[index].startswith("---"):
+                removed.append(lines[index][1:])
+                index += 1
+            while index < len(lines) and lines[index].startswith("+") and not lines[index].startswith("+++"):
+                added.append(lines[index][1:])
+                index += 1
+            pair_count = min(len(removed), len(added))
+            for pair_index in range(pair_count):
+                old_html, new_html = changed_pair(removed[pair_index], added[pair_index])
+                rendered.append(f'<span style="background-color:#321f27;color:#f0a3ae">− {old_html}</span>')
+                rendered.append(f'<span style="background-color:#1d3028;color:#9be2b4">+ {new_html}</span>')
+            for old in removed[pair_count:]:
+                rendered.append(f'<span style="background-color:#321f27;color:#f0a3ae">− {escaped(old)}</span>')
+            for new in added[pair_count:]:
+                rendered.append(f'<span style="background-color:#1d3028;color:#9be2b4">+ {escaped(new)}</span>')
+            continue
+        if line.startswith("+") and not line.startswith("+++"):
+            rendered.append(f'<span style="background-color:#1d3028;color:#9be2b4">+ {escaped(line[1:])}</span>')
+        elif line.startswith("@@"):
+            rendered.append(f'<span style="color:#8aa2c2">{escaped(line)}</span>')
+        elif line == "…":
+            rendered.append(f'<span style="color:#728198">{escaped(line)}</span>')
+        else:
+            rendered.append(f'<span style="color:#c8d1df">{escaped(line)}</span>')
+        index += 1
+    return '<pre style="margin:0; color:#c8d1df; background-color:#171b22; white-space:pre;">' + "<br/>".join(rendered) + "</pre>"
+
+
 ROLE_NAMES = {
     "iid": Qt.ItemDataRole.UserRole + 1,
     "task": Qt.ItemDataRole.UserRole + 2,
@@ -76,13 +142,21 @@ ROLE_NAMES = {
 class MergeRequestModel(QAbstractListModel):
     filtersChanged = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, persist_filters: bool = False) -> None:
         super().__init__()
         self._rows: list[dict[str, Any]] = []
         self._query = ""
         self._state_filters: set[str] = set()
         self._stage_filters: set[str] = set()
         self._author_filters: set[str] = set()
+        self._persist_filters = persist_filters
+        self._filter_settings = QSettings("Axioma", "Axioma MR Guard") if persist_filters else None
+        if self._filter_settings:
+            self._filter_settings.beginGroup("tableFilters")
+            self._state_filters = set(self._filter_settings.value("states", [], type=list))
+            self._stage_filters = set(self._filter_settings.value("labels", [], type=list))
+            self._author_filters = set(self._filter_settings.value("authors", [], type=list))
+            self._filter_settings.endGroup()
         self._sort_column = ""
         self._sort_descending = False
 
@@ -103,9 +177,43 @@ class MergeRequestModel(QAbstractListModel):
         return None
 
     def replace(self, rows: list[dict[str, Any]]) -> None:
+        previous_rows = self._rows
+        old_ids = [str(row.get("linkKey") or row.get("stateKey") or row.get("iid", "")) for row in self._visible_rows()]
+        self._rows = rows
+        if rows:
+            available_states = {str(row.get("gitlabState", "")) for row in rows}
+            available_labels = {
+                str(label)
+                for row in rows
+                for label in row.get("filterLabels", ())
+                if str(label)
+            }
+            available_authors = {str(row.get("author", "")) for row in rows if str(row.get("author", ""))}
+            previous_filters = (set(self._state_filters), set(self._stage_filters), set(self._author_filters))
+            self._state_filters.intersection_update(available_states)
+            self._stage_filters.intersection_update(available_labels)
+            self._author_filters.intersection_update(available_authors)
+            if previous_filters != (self._state_filters, self._stage_filters, self._author_filters):
+                self._save_filters()
+        visible = self._visible_rows()
+        new_ids = [str(row.get("linkKey") or row.get("stateKey") or row.get("iid", "")) for row in visible]
+        if old_ids == new_ids:
+            self.notifyRowsChanged()
+            return
+        self._rows = previous_rows
         self.beginResetModel()
         self._rows = rows
         self.endResetModel()
+        self.filtersChanged.emit()
+
+    def notifyRowsChanged(self) -> None:
+        visible = self._visible_rows()
+        if visible:
+            self.dataChanged.emit(
+                self.index(0, 0),
+                self.index(len(visible) - 1, 0),
+                list(self.roleNames()),
+            )
         self.filtersChanged.emit()
 
     @Slot(int, result="QVariant")
@@ -119,7 +227,7 @@ class MergeRequestModel(QAbstractListModel):
             row for row in self._rows
             if (not query or query in str(row.get("searchText", "")).casefold())
             and (not self._state_filters or row.get("gitlabState") in self._state_filters)
-            and (not self._stage_filters or row.get("stage") in self._stage_filters)
+            and (not self._stage_filters or bool(self._stage_filters.intersection(row.get("filterLabels", ()))))
             and (not self._author_filters or row.get("author") in self._author_filters)
         ]
         if self._sort_column:
@@ -153,17 +261,16 @@ class MergeRequestModel(QAbstractListModel):
 
     def stage_options(self) -> list[dict[str, str]]:
         colors: dict[str, str] = {}
+        labels: set[str] = set(self._stage_filters)
         for row in self._rows:
+            labels.update(str(value) for value in row.get("filterLabels", ()) if str(value))
             for style in row.get("labelStyles", ()):
                 name = str(style.get("name", ""))
                 if name:
                     colors.setdefault(name, str(style.get("background") or "#a1aab8"))
-        stages = sorted(
-            {str(row.get("stage", "")) for row in self._rows if row.get("stage")} | self._stage_filters,
-            key=str.casefold,
-        )
+        stages = sorted(labels, key=str.casefold)
         return [
-            {"label": "Все этапы", "markerColor": "#a1aab8"},
+            {"label": "Все метки", "markerColor": "#a1aab8"},
             *({"label": stage, "markerColor": colors.get(stage, "#a1aab8")} for stage in stages),
         ]
 
@@ -201,7 +308,7 @@ class MergeRequestModel(QAbstractListModel):
 
     @Property(str, notify=filtersChanged)
     def stageFilterSummary(self) -> str:
-        return self._filter_summary("Все этапы", self._stage_filters)
+        return self._filter_summary("Все метки", self._stage_filters)
 
     @Property(str, notify=filtersChanged)
     def authorFilterSummary(self) -> str:
@@ -218,6 +325,7 @@ class MergeRequestModel(QAbstractListModel):
         self.beginResetModel()
         setattr(self, attribute, current)
         self.endResetModel()
+        self._save_filters()
         self.filtersChanged.emit()
 
     @Slot(str)
@@ -238,7 +346,7 @@ class MergeRequestModel(QAbstractListModel):
 
     @Slot(str)
     def toggleStageFilter(self, value: str) -> None:
-        if value == "Все этапы":
+        if value == "Все метки":
             self._clear_filter("_stage_filters")
             return
         self._toggle_filter("_stage_filters", value)
@@ -256,7 +364,18 @@ class MergeRequestModel(QAbstractListModel):
         self.beginResetModel()
         setattr(self, attribute, set())
         self.endResetModel()
+        self._save_filters()
         self.filtersChanged.emit()
+
+    def _save_filters(self) -> None:
+        if not self._filter_settings:
+            return
+        self._filter_settings.beginGroup("tableFilters")
+        self._filter_settings.setValue("states", sorted(self._state_filters, key=str.casefold))
+        self._filter_settings.setValue("labels", sorted(self._stage_filters, key=str.casefold))
+        self._filter_settings.setValue("authors", sorted(self._author_filters, key=str.casefold))
+        self._filter_settings.endGroup()
+        self._filter_settings.sync()
 
 
 class MrGuardBridge(QObject):
@@ -271,7 +390,7 @@ class MrGuardBridge(QObject):
     def __init__(self, config_path: Path) -> None:
         super().__init__()
         self.config_path = config_path
-        self.model = MergeRequestModel()
+        self.model = MergeRequestModel(persist_filters=True)
         self.afl_model = MergeRequestModel()
         self.events: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue()
         self.stop_event = threading.Event()
@@ -284,7 +403,6 @@ class MrGuardBridge(QObject):
         self._primary: list[dict[str, Any]] = []
         self._linked: list[dict[str, Any]] = []
         self._pending_primary: list[dict[str, Any]] | None = None
-        self._pending_linked: list[dict[str, Any]] | None = None
         self._link_match_cache: dict[tuple[str, str, str, str], dict[str, Any]] = {}
         self._code_match_info: dict[str, dict[str, Any]] = {}
         self._link_similarity: dict[tuple[str, str], dict[str, Any]] = {}
@@ -295,6 +413,34 @@ class MrGuardBridge(QObject):
         self._runner_error = ""
         self._runner_log = ""
         self._runner_running = False
+        self._runner_iid = ""
+        self._runner_started_at: float | None = None
+        self._runner_elapsed_seconds = 0
+        self._runner_result_headline = "Ревью ещё не запускалось."
+        self._runner_result_color = "#64748b"
+        self._runner_publication_preview = ""
+        self._runner_report_text = ""
+        self._runner_annotations_path = ""
+        self._runner_notes: list[dict[str, Any]] = []
+        self._runner_blocked_count = 0
+        self._runner_review_succeeded = False
+        self._runner_publishing = False
+        self._runner_publish_status = ""
+        self._runner_publish_error = ""
+        self._runner_publish_temp_path = ""
+        self._runner_result_url = ""
+        self._runner_result_state_verified = False
+        self._selected_axioma_url = ""
+        self._cached_review_status = ""
+        self._cached_review_available = False
+        self._cached_review_checking = False
+        self._cached_review_serial = 0
+        self._cached_review_request_url = ""
+        self._cached_review_request_sha = ""
+        self._cached_review_candidate: dict[str, Any] | None = None
+        self._runner_clock = QTimer(self)
+        self._runner_clock.setInterval(1000)
+        self._runner_clock.timeout.connect(self.runnerChanged.emit)
         self._relation_text = "Выберите MR, чтобы увидеть связь между репозиториями"
         self._relation_url = ""
         self._selected_label_styles: list[dict[str, str]] = []
@@ -342,7 +488,106 @@ class MrGuardBridge(QObject):
 
     @Property(bool, notify=runnerChanged)
     def runnerRunning(self) -> bool:
+        return self._runner_running or self._runner_publishing
+
+    @Property(str, notify=runnerChanged)
+    def runnerIid(self) -> str:
+        return self._runner_iid
+
+    @Property(bool, notify=runnerChanged)
+    def runnerPublishing(self) -> bool:
+        return self._runner_publishing
+
+    @Property(bool, notify=runnerChanged)
+    def runnerReviewRunning(self) -> bool:
         return self._runner_running
+
+    @Property(str, notify=runnerChanged)
+    def runnerResultHeadline(self) -> str:
+        return self._runner_result_headline
+
+    @Property(str, notify=runnerChanged)
+    def runnerResultColor(self) -> str:
+        return self._runner_result_color
+
+    @Property(str, notify=runnerChanged)
+    def runnerPublicationPreview(self) -> str:
+        return self._runner_publication_preview
+
+    @Property(str, notify=runnerChanged)
+    def runnerReportText(self) -> str:
+        return self._runner_report_text
+
+    @Property("QVariantList", notify=runnerChanged)
+    def runnerNotes(self) -> list[dict[str, Any]]:
+        return [dict(note) for note in self._runner_notes]
+
+    @Property(int, notify=runnerChanged)
+    def runnerSelectedNoteCount(self) -> int:
+        return sum(bool(note.get("selected")) for note in self._runner_notes)
+
+    @Property(int, notify=runnerChanged)
+    def runnerBlockedNoteCount(self) -> int:
+        return self._runner_blocked_count
+
+    @Property(bool, notify=runnerChanged)
+    def runnerCanPublish(self) -> bool:
+        selected_count = sum(bool(note.get("selected")) for note in self._runner_notes)
+        return self._runner_review_succeeded and not self._runner_publishing and selected_count > 0
+
+    @Property(str, notify=runnerChanged)
+    def runnerPublishStatus(self) -> str:
+        return self._runner_publish_status
+
+    @Property(bool, notify=runnerChanged)
+    def runnerPublishError(self) -> bool:
+        return bool(self._runner_publish_error)
+
+    @Property(str, notify=runnerChanged)
+    def cachedReviewStatus(self) -> str:
+        return self._cached_review_status
+
+    @Property(bool, notify=runnerChanged)
+    def cachedReviewAvailable(self) -> bool:
+        return self._cached_review_available
+
+    @Property(bool, notify=runnerChanged)
+    def cachedReviewChecking(self) -> bool:
+        return self._cached_review_checking
+
+    @Property(bool, notify=runnerChanged)
+    def runnerResultMatchesSelection(self) -> bool:
+        return bool(self._runner_result_state_verified and self._runner_result_url and self._selected_axioma_url and self._normalize_mr_url(self._runner_result_url) == self._normalize_mr_url(self._selected_axioma_url))
+
+    @Property(str, notify=runnerChanged)
+    def runnerElapsed(self) -> str:
+        elapsed = self._runner_elapsed_seconds
+        if self._runner_running and self._runner_started_at is not None:
+            elapsed = int(time.monotonic() - self._runner_started_at)
+        return f"{elapsed // 60:02d}:{elapsed % 60:02d}"
+
+    @Property(str, notify=runnerChanged)
+    def runnerStep(self) -> str:
+        if self._runner_publishing:
+            return "Отправляю выбранные замечания в GitLab; мониторинг и ревью остаются доступными."
+        lines = [line.strip() for line in self._runner_log.splitlines() if line.strip()]
+        if not lines:
+            return "Подготовка рабочего окружения и подключение к GitLab…"
+        line = lines[-1]
+        folded = line.casefold()
+        if "reading mr" in folded:
+            return "Получаю данные выбранного MR из GitLab…"
+        if "downloaded" in folded and "bsl file" in folded:
+            return "Изменённые BSL-файлы получены; запускаю анализ…"
+        if "running bsl ls" in folded or "bsl language server" in folded:
+            return "Выполняю статический анализ BSL…"
+        if "comparing diagnostics" in folded:
+            return "Сравниваю диагностики MR с базовой веткой…"
+        if "edt" in folded:
+            return "Выполняю проверки EDT…"
+        if "exception" in folded or "failed" in folded or "error" in folded:
+            return "Последний этап сообщил об ошибке — подробности ниже."
+        return line[:240]
 
     @Property(str, notify=selectionChanged)
     def relationText(self) -> str:
@@ -712,7 +957,18 @@ class MrGuardBridge(QObject):
         except RuntimeError as error:
             self._set_runner("Не удалось подготовить запуск", str(error), "")
             return
-        self._runner_running = True
+        self._runner_notes = []
+        match = re.search(r"/merge_requests/(\d+)(?:/|$)", urlsplit(url).path)
+        self._runner_iid = f"!{match.group(1)}" if match else ""
+        self._runner_result_url = url
+        self._runner_result_state_verified = False
+        self._runner_report_text = ""
+        self._runner_annotations_path = ""
+        self._runner_publication_preview = ""
+        self._runner_result_headline = "Ревью выполняется…"
+        self._runner_result_color = "#64748b"
+        self._runner_publish_status = ""
+        self._runner_publish_error = ""
         self._set_runner(f"Запускаю ревью: {title}", "", "")
         thread = threading.Thread(target=self._run_runner_worker, args=(command, env), daemon=True, name="mr-guard-review-runner")
         thread.start()
@@ -721,6 +977,232 @@ class MrGuardBridge(QObject):
     def clearRunnerError(self) -> None:
         if self._runner_error:
             self._set_runner(self._runner_status, "", self._runner_log)
+
+    @Slot(int, bool)
+    def setRunnerNoteSelected(self, index: int, selected: bool) -> None:
+        if 0 <= index < len(self._runner_notes):
+            self._runner_notes[index]["selected"] = bool(selected)
+            self.runnerChanged.emit()
+
+    @Slot(bool)
+    def selectAllRunnerNotes(self, selected: bool) -> None:
+        for note in self._runner_notes:
+            note["selected"] = bool(selected)
+        self.runnerChanged.emit()
+
+    @Slot()
+    def selectOnlyRunnerInline(self) -> None:
+        for note in self._runner_notes:
+            note["selected"] = bool(note.get("kind") == "inline")
+        self.runnerChanged.emit()
+
+    @Slot()
+    def publishRunnerNotes(self) -> None:
+        if self._runner_publishing or not self.runnerCanPublish:
+            return
+        try:
+            export = json.loads(Path(self._runner_annotations_path).read_text(encoding="utf-8-sig"))
+            selected = [note for note in self._runner_notes if note.get("selected")]
+            selected_export = dict(export)
+            selected_export["diffNotes"] = [note["rawNote"] for note in selected if note["sourceBucket"] == "diffNotes"]
+            selected_export["mrNotes"] = [note["rawNote"] for note in selected if note["sourceBucket"] == "mrNotes"]
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".json", prefix="axioma-mr-publish-", delete=False) as handle:
+                json.dump(selected_export, handle, ensure_ascii=False, indent=2)
+                self._runner_publish_temp_path = handle.name
+
+            script = APP_DIR / "runner" / "upload-mr-annotations.ps1"
+            if not script.is_file():
+                raise FileNotFoundError(f"Не найден скрипт публикации: {script}")
+            powershell = self._find_runner_powershell()
+            if not powershell:
+                raise FileNotFoundError("Не найден PowerShell 7 (pwsh) для публикации замечаний.")
+            command = [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), self._runner_publish_temp_path, "-Apply", "-ConfirmUpload"]
+            publish_env = os.environ.copy()
+            active_config = self._get_active_config()
+            if active_config and active_config.projects:
+                axioma_project = active_config.projects[0]
+                publish_env["AXIOMA_MR_AXIOMA_GITLAB_URL"] = axioma_project.base_url
+                publish_env["AXIOMA_MR_AXIOMA_PROJECT_ID"] = axioma_project.project_id
+                publish_env["AXIOMA_MR_AXIOMA_PROJECT_PATH"] = axioma_project.project_path
+        except Exception as error:
+            if self._runner_publish_temp_path:
+                Path(self._runner_publish_temp_path).unlink(missing_ok=True)
+                self._runner_publish_temp_path = ""
+            self._runner_publish_error = str(error)
+            self._runner_publish_status = f"Не удалось подготовить публикацию: {error}"
+            self.runnerChanged.emit()
+            return
+
+        self._runner_publish_error = ""
+        self._runner_publish_status = f"Публикую выбранные замечания: {len(selected)}…"
+        self._runner_publishing = True
+        self.runnerChanged.emit()
+        threading.Thread(target=self._publish_runner_notes_worker, args=(command, publish_env), daemon=True, name="mr-guard-review-publisher").start()
+
+    @staticmethod
+    def _find_runner_powershell() -> str | None:
+        candidates = [
+            os.environ.get("AXIOMA_MR_POWERSHELL", "").strip(),
+            str(APP_DIR / "tools" / "powershell" / "pwsh.exe"),
+            shutil.which("pwsh") or "",
+            str(Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "PowerShell/7/pwsh.exe"),
+            str(Path.home() / "AppData/Local/Programs/PowerShell/7/pwsh.exe"),
+        ]
+        return next((candidate for candidate in candidates if candidate and Path(candidate).is_file()), None)
+
+    def _publish_runner_notes_worker(self, command: list[str], env: dict[str, str]) -> None:
+        output: list[str] = []
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+            )
+            assert process.stdout is not None
+            for line in process.stdout:
+                clean = self._strip_runner_ansi(line).strip()
+                if clean:
+                    output.append(clean)
+                    self.eventSignal.emit("runner_publish_line", clean)
+            self.eventSignal.emit("runner_publish_done", {"return_code": process.wait(), "lines": output})
+        except Exception as error:
+            self.eventSignal.emit("runner_publish_done", {"return_code": -1, "lines": output, "error": str(error)})
+
+    def _load_runner_result(
+        self,
+        *,
+        success: bool,
+        error: str = "",
+        annotation_path: str | None = None,
+        report_path: str | None = None,
+    ) -> None:
+        plain_log = self._runner_log
+        annotation_path_match = re.search(r"(?im)^Annotation export:\s*(.+?)\s*$", plain_log)
+        report_path_match = re.search(r"(?im)^Local report:\s*(.+?)\s*$", plain_log)
+        self._runner_annotations_path = annotation_path or (annotation_path_match.group(1).strip().strip('"') if annotation_path_match else "")
+        self._runner_report_text = ""
+        resolved_report_path = report_path or (report_path_match.group(1).strip().strip('"') if report_path_match else "")
+        if resolved_report_path:
+            try:
+                self._runner_report_text = Path(resolved_report_path).read_text(encoding="utf-8-sig")
+            except OSError as report_error:
+                self._runner_report_text = f"Не удалось прочитать технический отчёт: {report_error}\n\n{plain_log}"
+
+        self._runner_notes = []
+        self._runner_blocked_count = 0
+        self._runner_review_succeeded = success
+        if not success:
+            self._runner_result_headline = "Ревью завершилось с ошибкой. Публикация замечаний недоступна."
+            self._runner_result_color = "#76243b"
+            self._runner_publication_preview = error or "Откройте техническую информацию ниже и последние строки хода ревью."
+            self.runnerChanged.emit()
+            return
+        if not self._runner_annotations_path:
+            self._set_runner_result_error("Раннер не сообщил путь к файлу замечаний для публикации.")
+            return
+        try:
+            export = json.loads(Path(self._runner_annotations_path).read_text(encoding="utf-8-sig"))
+            if int(export.get("schemaVersion", 0)) != 1:
+                raise ValueError("Неизвестный формат экспорта замечаний.")
+            export_merge_request = export.get("mergeRequest") or {}
+            self._runner_result_url = str(export_merge_request.get("url", ""))
+            self._runner_result_state_verified = bool(
+                self._selected_axioma_url
+                and self._normalize_mr_url(self._runner_result_url) == self._normalize_mr_url(self._selected_axioma_url)
+            )
+            export_url = urlsplit(self._runner_result_url)
+            active_config = self._get_active_config()
+            allowed = {urlsplit(item.base_url).netloc.casefold() for item in active_config.projects} if active_config else set()
+            if allowed and export_url.netloc.casefold() not in allowed:
+                raise ValueError("Экспорт замечаний относится к другому GitLab.")
+            seen: set[tuple[str, str, int, str]] = set()
+            for bucket in ("diffNotes", "mrNotes"):
+                for raw_note in export.get(bucket, []) or []:
+                    if raw_note.get("uploadEligible") is False:
+                        self._runner_blocked_count += 1
+                        continue
+                    note_type = str(raw_note.get("type", ""))
+                    position = raw_note.get("position") or {}
+                    required_position = ("position_type", "base_sha", "start_sha", "head_sha", "old_path", "new_path")
+                    has_position = note_type == "diff_note" and all(position.get(key) for key in required_position) and (position.get("new_line") or position.get("old_line"))
+                    if has_position:
+                        kind = "inline"
+                        line = position.get("new_line", position.get("old_line", raw_note.get("line")))
+                    elif note_type == "mr_note":
+                        kind = "general"
+                        line = raw_note.get("line")
+                    else:
+                        continue
+                    identity = (str(raw_note.get("rule", "")), str(raw_note.get("file", "")), int(raw_note.get("line") or 0), str(raw_note.get("body", "")))
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    file_path = str(raw_note.get("file") or "")
+                    location = f"{file_path}:{line}" if file_path and line else (file_path or "Весь MR")
+                    self._runner_notes.append({
+                        "kind": kind,
+                        "inDiff": kind == "inline",
+                        "severity": str(raw_note.get("severity", "INFO")).upper(),
+                        "rule": str(raw_note.get("rule", "")),
+                        "file": file_path,
+                        "line": str(line or ""),
+                        "location": location,
+                        "body": str(raw_note.get("body", "")).strip(),
+                        "diffExcerpt": str(raw_note.get("diffExcerpt", "")).strip(),
+                        "diffHtml": _render_diff_excerpt_html(str(raw_note.get("diffExcerpt", "")).strip()),
+                        "selected": True,
+                        "sourceBucket": bucket,
+                        "rawNote": raw_note,
+                    })
+        except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as parse_error:
+            self._set_runner_result_error(f"Не удалось подготовить список замечаний: {parse_error}")
+            return
+
+        inline_count = sum(note["kind"] == "inline" for note in self._runner_notes)
+        general_count = len(self._runner_notes) - inline_count
+        if self._runner_notes:
+            self._runner_result_headline = f"К публикации в GitLab: {len(self._runner_notes)} замечаний ({inline_count} inline, {general_count} общих)."
+            self._runner_result_color = "#76243b"
+            preview = []
+            for number, note in enumerate(self._runner_notes, start=1):
+                scope = "В diff" if note["inDiff"] else "Вне diff"
+                preview.append(f"{number}. [{note['severity']}] {note['rule']} · {scope} · {note['location']}\n{note['body']}")
+            if self._runner_blocked_count:
+                preview.append(f"\nНе включено в публикацию: {self._runner_blocked_count} замечаний требуют сверки правил.")
+            self._runner_publication_preview = "\n\n".join(preview)
+        elif self._runner_blocked_count:
+            self._runner_result_headline = f"Нет безопасных замечаний для публикации; {self._runner_blocked_count} требуют сверки правил."
+            self._runner_result_color = "#76243b"
+            self._runner_publication_preview = "Спорные замечания не включены в публикацию. Подробности и условия сверки — в техническом отчёте."
+        else:
+            self._runner_result_headline = "Замечаний для публикации в GitLab нет."
+            self._runner_result_color = "#287d32"
+            self._runner_publication_preview = "Новых доступных inline- и общих замечаний не найдено."
+        self._runner_publish_status = f"К публикации: {inline_count} inline и {general_count} общих замечаний."
+        if self._runner_blocked_count:
+            self._runner_publish_status += f" Исключено для сверки: {self._runner_blocked_count}."
+        self._runner_publish_error = ""
+        self.runnerChanged.emit()
+
+    def _set_runner_result_error(self, message: str) -> None:
+        self._runner_review_succeeded = False
+        self._runner_result_headline = "Не удалось подготовить публикацию замечаний."
+        self._runner_result_color = "#76243b"
+        self._runner_publication_preview = message
+        self._runner_publish_error = message
+        self._runner_publish_status = message
+        self.runnerChanged.emit()
+
+    @staticmethod
+    def _strip_runner_ansi(value: str) -> str:
+        return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(value)).replace("\x00", "")
 
     def _start_worker(self, once: bool) -> None:
         try:
@@ -766,7 +1248,6 @@ class MrGuardBridge(QObject):
                 break
             if name == "cycle_started":
                 self._pending_primary = []
-                self._pending_linked = None
                 self._last_cycle_errors = []
                 self._cycle_complete = False
                 self._set_status("Обновление", "Получаю данные MR из GitLab…")
@@ -776,13 +1257,10 @@ class MrGuardBridge(QObject):
                     self._pending_primary.append(row)
             elif name == "linked_mrs":
                 rows = [self._linked_row(self.config.linked_gitlab.name if self.config and self.config.linked_gitlab else "АФЛ", item) for item in payload.get("merge_requests", ())]
-                if self._pending_primary is not None:
-                    self._pending_linked = rows
-                else:
-                    self._linked = rows
-                    self._rebuild_relations()
-                    self.model.replace(self._primary)
-                    self.afl_model.replace(self._linked)
+                self._linked = rows
+                self._rebuild_relations()
+                self.afl_model.replace(self._linked)
+                self.model.notifyRowsChanged()
             elif name == "project_error":
                 error = str(payload.get("error", "Неизвестная ошибка"))
                 self._last_cycle_errors.append(f"{payload.get('project', 'GitLab')}: {error}")
@@ -791,14 +1269,11 @@ class MrGuardBridge(QObject):
             elif name == "cycle_finished":
                 if self._pending_primary is not None:
                     self._primary = self._pending_primary
-                if self._pending_linked is not None:
-                    self._linked = self._pending_linked
                 self._pending_primary = None
-                self._pending_linked = None
                 self._cycle_complete = True
                 self._rebuild_relations()
                 self.model.replace(self._primary)
-                self.afl_model.replace(self._linked)
+                self.afl_model.notifyRowsChanged()
                 self.countChanged.emit()
                 self.statusOptionsChanged.emit()
                 if self._last_cycle_errors:
@@ -809,13 +1284,13 @@ class MrGuardBridge(QObject):
             elif name == "code_matches":
                 self._apply_code_matches(payload)
                 self._rebuild_relations()
-                self.model.replace(self._primary)
-                self.afl_model.replace(self._linked)
+                self.model.notifyRowsChanged()
+                self.afl_model.notifyRowsChanged()
             elif name == "link_similarity":
                 self._apply_link_similarity(payload)
                 self._rebuild_relations()
-                self.model.replace(self._primary)
-                self.afl_model.replace(self._linked)
+                self.model.notifyRowsChanged()
+                self.afl_model.notifyRowsChanged()
             elif name == "code_match_error":
                 LOGGER.warning("Background MR relation search failed: %s", payload.get("error", ""))
             elif name == "code_match_worker_finished":
@@ -1057,11 +1532,150 @@ class MrGuardBridge(QObject):
 
     @Slot(int)
     def selectAxioma(self, index: int) -> None:
-        self._select_merge_request(self.model.row(index), self._linked, "АФЛ")
+        row = self.model.row(index)
+        self._select_merge_request(row, self._linked, "АФЛ")
+        self._check_cached_review(row)
 
     @Slot(int)
     def selectAfl(self, index: int) -> None:
+        self._selected_axioma_url = ""
+        self._cached_review_serial += 1
+        self._cached_review_candidate = None
+        self._cached_review_status = ""
+        self._cached_review_available = False
+        self._cached_review_checking = False
+        self._runner_result_state_verified = False
+        self.runnerChanged.emit()
         self._select_merge_request(self.afl_model.row(index), self._primary, "Аксиомы")
+
+    @staticmethod
+    def _normalize_mr_url(url: str) -> str:
+        parsed = urlsplit(str(url).strip())
+        return f"{parsed.scheme.casefold()}://{parsed.netloc.casefold()}{parsed.path.rstrip('/')}"
+
+    @staticmethod
+    def _review_state_fingerprint(project_path: str, iid: Any, state: str, source_branch: str, target_branch: str, base_sha: str, start_sha: str, head_sha: str) -> str:
+        fields = (project_path, str(iid), state, source_branch, target_branch, base_sha, start_sha, head_sha)
+        return hashlib.sha256("\n".join(fields).encode("utf-8")).hexdigest()
+
+    def _check_cached_review(self, row: dict[str, Any] | None) -> None:
+        row_url = str(row.get("url", "")) if row else ""
+        row_sha = str(row.get("sha", "")) if row else ""
+        if (
+            self._cached_review_checking
+            and self._normalize_mr_url(row_url) == self._normalize_mr_url(self._cached_review_request_url)
+            and row_sha == self._cached_review_request_sha
+        ):
+            return
+        self._cached_review_serial += 1
+        serial = self._cached_review_serial
+        self._cached_review_candidate = None
+        self._cached_review_available = False
+        self._cached_review_checking = False
+        self._cached_review_status = ""
+        self._selected_axioma_url = str(row.get("url", "")) if row else ""
+        self._runner_result_state_verified = False
+        if not row or not self._selected_axioma_url:
+            self.runnerChanged.emit()
+            return
+        iid_text = str(row.get("iid", "")).lstrip("!")
+        config = self._get_active_config()
+        if not iid_text.isdigit() or not config:
+            self.runnerChanged.emit()
+            return
+        parsed_url = urlsplit(self._selected_axioma_url)
+        project = next((
+            item for item in config.projects
+            if str(item.project_id) == str(row.get("stateKey", ""))
+            and urlsplit(item.base_url).hostname == parsed_url.hostname
+            and urlsplit(item.base_url).port == parsed_url.port
+        ), None)
+        if not project:
+            self.runnerChanged.emit()
+            return
+        self._cached_review_checking = True
+        self._cached_review_status = f"Проверяю сохранённый отчёт MR !{iid_text}…"
+        self._cached_review_request_url = self._selected_axioma_url
+        self._cached_review_request_sha = row_sha
+        self.runnerChanged.emit()
+        output_root = Path(os.environ.get("AXIOMA_MR_OUTPUT_ROOT", "").strip() or Path.home() / "Documents" / "AFL-MR-Reviews")
+        row_snapshot = dict(row)
+        threading.Thread(
+            target=self._find_cached_review_worker,
+            args=(serial, row_snapshot, project, output_root),
+            daemon=True,
+            name="mr-guard-cached-review-lookup",
+        ).start()
+
+    def _find_cached_review_worker(self, serial: int, row: dict[str, Any], project: Any, output_root: Path) -> None:
+        result: dict[str, Any] = {"serial": serial, "row_url": str(row.get("url", "")), "iid": str(row.get("iid", "")).lstrip("!")}
+        try:
+            client = GitLabClient(project, get_project_token(project), timeout_seconds=15, max_attempts=1)
+            current = client.get_merge_request_review_state(int(result["iid"]))
+            row_sha = str(row.get("sha", ""))
+            current_head = str(current.get("head_sha", ""))
+            current_sha = str(current.get("sha", ""))
+            if not current_head or not current.get("base_sha") or not current.get("start_sha"):
+                raise ValueError("GitLab не вернул полные diff_refs; сохранённый отчёт нельзя безопасно переиспользовать.")
+            if row_sha and current_sha and row_sha != current_sha:
+                raise ValueError("MR изменился после загрузки таблицы. Обновите список MR и повторите выбор.")
+            project_path = urlsplit(str(row.get("url", ""))).path.split("/-/merge_requests/", 1)[0].strip("/")
+            fingerprint = self._review_state_fingerprint(
+                project_path,
+                current.get("iid") or result["iid"],
+                str(current.get("state", "")),
+                str(current.get("source_branch", "")),
+                str(current.get("target_branch", "")),
+                str(current.get("base_sha", "")),
+                str(current.get("start_sha", "")),
+                current_head,
+            )
+            if output_root.is_dir():
+                candidates = sorted(
+                    output_root.glob(f"MR-{result['iid']}-*/gitlab-annotations.json"),
+                    key=lambda path: path.stat().st_mtime,
+                    reverse=True,
+                )
+                for export_path in candidates:
+                    try:
+                        export = json.loads(export_path.read_text(encoding="utf-8-sig"))
+                    except (OSError, json.JSONDecodeError):
+                        continue
+                    merge_request = export.get("mergeRequest") or {}
+                    if self._normalize_mr_url(str(merge_request.get("url", ""))) != self._normalize_mr_url(str(row.get("url", ""))):
+                        continue
+                    if str(merge_request.get("stateFingerprint", "")).casefold() != fingerprint:
+                        continue
+                    report_path = export_path.with_name("review.md")
+                    if not report_path.is_file():
+                        continue
+                    result.update({
+                        "export_path": str(export_path),
+                        "report_path": str(report_path),
+                        "fingerprint": fingerprint,
+                    })
+                    break
+        except Exception as error:
+            result["error"] = str(error)
+        self.eventSignal.emit("cached_review_lookup_done", result)
+
+    @Slot()
+    def openCachedReview(self) -> None:
+        candidate = self._cached_review_candidate
+        if not candidate:
+            return
+        self._runner_log = (
+            f"Переиспользован сохранённый отчёт для MR !{candidate['iid']}.\n"
+            f"Local report: {candidate['report_path']}\n"
+            f"Annotation export: {candidate['export_path']}\n"
+        )
+        self._load_runner_result(
+            success=True,
+            annotation_path=str(candidate["export_path"]),
+            report_path=str(candidate["report_path"]),
+        )
+        self._runner_result_state_verified = True
+        self._set_runner(f"Ревью завершилось · отчёт повторно использован для MR !{candidate['iid']}", "", self._runner_log)
 
     @Slot(str, int, result=int)
     def linkedCounterpartIndex(self, side: str, index: int) -> int:
@@ -1304,7 +1918,8 @@ class MrGuardBridge(QObject):
             "iid": iid_text, "task": task or "—", "title": title, "author": author or "—",
             "stage": stage, "gitlabState": state_text, "project": project, "branch": branch,
             "url": url, "stateKey": state_key,
-            "category": category, "labels": labels, "pipeline": "", "sonar": "", "status": "", "check": "",
+            "category": category, "labels": labels, "filterLabels": tuple(label_values),
+            "pipeline": "", "sonar": "", "status": "", "check": "",
             "rowColor": "#ffffff", "textColor": "#33445d",
             "pipelineColor": "#66727d", "sonarColor": "#66727d",
             "sonarUrl": "",
@@ -1361,7 +1976,7 @@ class MrGuardBridge(QObject):
         bsl_profile = APP_DIR / "runner" / "bsl-language-server.json"
         if not bsl_profile.is_file():
             raise RuntimeError(self._diagnosis(f"Не найден встроенный профиль BSL LS: {bsl_profile}", "Восстановите файл runner/bsl-language-server.json из дистрибутива приложения или обновите приложение."))
-        command = [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), merge_request_url, "-SkipCertificateValidation", "-ConfirmEdtReview", "-BslJarPath", str(jar), "-JavaPath", java, "-BslConfigPath", str(bsl_profile)]
+        command = [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), merge_request_url, "-ConfirmEdtReview", "-BslJarPath", str(jar), "-JavaPath", java, "-BslConfigPath", str(bsl_profile)]
         if project:
             command.extend(("-ProjectRoot", project))
         env = os.environ.copy()
@@ -1398,7 +2013,10 @@ class MrGuardBridge(QObject):
                 continue
             seen.add(str(path).casefold())
             try:
-                probe = subprocess.run([str(path), "-version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=False)
+                probe = subprocess.run(
+                    [str(path), "-version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+                )
             except (OSError, subprocess.TimeoutExpired):
                 continue
             output = probe.stdout + "\n" + probe.stderr
@@ -1438,7 +2056,6 @@ class MrGuardBridge(QObject):
             (r"(?i)(401|403|unauthorized|forbidden)", "GitLab отказал в доступе.", "Проверьте срок действия токена, его права read_api/api и доступ пользователя к проекту MR."),
             (r"(?i)Java.*(not found|не найдена)|requires Java|UnsupportedClassVersionError", "Java недоступна или её версия не подходит.", "Установите Java 21+, затем проверьте AXIOMA_MR_JAVA_PATH и перезапустите приложение."),
             (r"(?i)(EDT MCP.*failed|EDT MCP.*недоступ|project.*not loaded|build jobs did not settle)", "Не завершилась EDT-валидация.", "Убедитесь, что EDT Companion запущен, нужный проект загружен, сборка не выполняется параллельно, а рабочая копия чистая."),
-            (r"(?i)(SSL|TLS|certificate|CERTIFICATE_VERIFY_FAILED)", "Не удалось установить TLS-соединение.", "Проверьте доступ к внутреннему GitLab/VPN и сертификат. Отключайте проверку сертификата только в доверенной сети."),
             (r"(?i)(timed out|timeout|connection refused|name resolution|actively refused)", "Недоступен сетевой сервис или превышено время ожидания.", "Проверьте VPN и доступность GitLab, EDT MCP и Tracker; повторите запуск после восстановления соединения."),
             (r"(?i)(dirty|uncommitted|working tree.*not clean|незакоммичен)", "Раннер остановился из-за незакоммиченных изменений.", "Сохраните изменения, зафиксируйте их или используйте чистую рабочую копию, затем повторите ревью."),
             (r"(?i)(bsl-language-server.*(error|failed)|unable to access jarfile|no main manifest)", "Не запустился BSL Language Server.", "Проверьте целостность JAR и Java 21+, затем укажите правильный файл через AXIOMA_MR_BSL_JAR."),
@@ -1479,7 +2096,7 @@ class MrGuardBridge(QObject):
         if isinstance(error, PermissionError):
             return f"Нет доступа к базе состояния или логу. Проверьте права записи в каталог приложения.\n\nПодробности: {message}"
         if isinstance(error, OSError):
-            return f"Ошибка сети или локального файла. Проверьте VPN, адрес/порт GitLab, TLS-сертификат и доступ к базе SQLite.\n\nПодробности: {type(error).__name__}: {message}"
+            return f"Ошибка сети или локального файла. Проверьте VPN, адрес/порт GitLab и доступ к базе SQLite.\n\nПодробности: {type(error).__name__}: {message}"
         return f"Опрос не завершился. Проверьте настройки проекта и журнал mr_guard.log.\n\nПодробности: {type(error).__name__}: {message}"
 
     def _set_status(self, status: str, detail: str) -> None:
@@ -1487,19 +2104,77 @@ class MrGuardBridge(QObject):
         self.statusChanged.emit()
 
     def _set_runner(self, status: str, error: str, log: str) -> None:
+        was_running = self._runner_running
+        is_running = status.startswith(("Запускаю", "Выполняется", "Ревью уже выполняется"))
+        if is_running and not was_running:
+            self._runner_started_at = time.monotonic()
+            self._runner_elapsed_seconds = 0
+            self._runner_clock.start()
+        elif was_running and not is_running:
+            if self._runner_started_at is not None:
+                self._runner_elapsed_seconds = int(time.monotonic() - self._runner_started_at)
+            self._runner_started_at = None
+            self._runner_clock.stop()
         self._runner_status, self._runner_error, self._runner_log = status, error, log
-        self._runner_running = status.startswith(("Запускаю", "Выполняется"))
+        self._runner_running = is_running
         self.runnerChanged.emit()
 
     @Slot(str, object)
     def _runner_event(self, name: str, payload: object) -> None:
-        if name == "runner_line":
-            self._runner_log = (self._runner_log + str(payload) + "\n")[-20000:]
+        if name == "cached_review_lookup_done":
+            result = payload if isinstance(payload, dict) else {}
+            if int(result.get("serial", -1)) != self._cached_review_serial:
+                return
+            if self._normalize_mr_url(str(result.get("row_url", ""))) != self._normalize_mr_url(self._selected_axioma_url):
+                return
+            self._cached_review_checking = False
+            if result.get("export_path") and result.get("report_path"):
+                self._cached_review_candidate = dict(result)
+                self._cached_review_available = True
+                self._cached_review_status = f"Результат ревью MR !{result.get('iid', '')} (сохранён)"
+            else:
+                self._cached_review_candidate = None
+                self._cached_review_available = False
+                self._cached_review_status = ""
+            self.runnerChanged.emit()
+        elif name == "runner_line":
+            clean = self._strip_runner_ansi(str(payload)).strip()
+            self._runner_log = (self._runner_log + clean + "\n")[-20000:]
             self.runnerChanged.emit()
         elif name == "runner_done":
+            self._load_runner_result(success=True)
             self._set_runner("Ревью завершилось", "", self._runner_log)
         elif name == "runner_error":
+            self._runner_result_state_verified = bool(
+                self._runner_result_url
+                and self._selected_axioma_url
+                and self._normalize_mr_url(self._runner_result_url) == self._normalize_mr_url(self._selected_axioma_url)
+            )
+            self._load_runner_result(success=False, error=str(payload))
             self._set_runner("Ревью завершилось с ошибкой", str(payload), self._runner_log)
+        elif name == "runner_publish_line":
+            clean = self._strip_runner_ansi(str(payload)).strip()
+            self._runner_log = (self._runner_log + "[Публикация] " + clean + "\n")[-20000:]
+            self.runnerChanged.emit()
+        elif name == "runner_publish_done":
+            result = payload if isinstance(payload, dict) else {}
+            lines = [str(line) for line in result.get("lines", [])]
+            return_code = int(result.get("return_code", -1))
+            inline_count = sum("Created inline diff discussion" in line for line in lines)
+            general_count = sum("Created general MR discussion" in line for line in lines)
+            skipped = sum("Skipped duplicate annotation" in line for line in lines)
+            if return_code == 0:
+                self._runner_publish_status = f"Опубликовано: {inline_count} inline и {general_count} общих замечаний; повторов пропущено: {skipped}."
+                self._runner_publish_error = ""
+            else:
+                detail = str(result.get("error") or "\n".join(lines[-8:]) or f"Код завершения: {return_code}")
+                self._runner_publish_status = f"Не удалось опубликовать замечания. {detail}"
+                self._runner_publish_error = detail
+            self._runner_publishing = False
+            if self._runner_publish_temp_path:
+                Path(self._runner_publish_temp_path).unlink(missing_ok=True)
+                self._runner_publish_temp_path = ""
+            self.runnerChanged.emit()
 
 
 def main() -> None:

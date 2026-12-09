@@ -47,6 +47,7 @@ function Install-VerifiedZip([string]$Name, [string]$Url, [string]$Sha256, [stri
 
 $uvVersion = '0.13.13'
 $uvRoot = Join-Path $toolRoot 'uv-bootstrap'
+Write-Host 'Проверяю локальный менеджер пакетов uv…'
 Install-VerifiedZip "uv-x86_64-pc-windows-msvc-$uvVersion.zip" "https://github.com/astral-sh/uv/releases/download/$uvVersion/uv-x86_64-pc-windows-msvc.zip" 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a' $uvRoot 'uv.exe'
 $uvExe = Join-Path $uvRoot 'uv.exe'
 $pythonVersion = '3.13.17'
@@ -54,6 +55,7 @@ $pythonRoot = Join-Path $runtimeRoot 'python'
 $env:UV_PYTHON_INSTALL_DIR = $pythonRoot
 $env:UV_PYTHON_BIN_DIR = $pythonRoot
 $env:UV_CACHE_DIR = Join-Path $cacheRoot 'uv'
+Write-Host "Проверяю локальный Python $pythonVersion…"
 if (-not (Test-Path -LiteralPath $pythonRoot -PathType Container) -or
     -not (Get-ChildItem -LiteralPath $pythonRoot -Filter python.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1)) {
     Write-Host "Загружаю изолированный Python $pythonVersion…" -ForegroundColor Yellow
@@ -66,6 +68,7 @@ if ($LASTEXITCODE -ne 0 -or $pythonProbe -notmatch [regex]::Escape($pythonVersio
 
 $gitRoot = Join-Path $toolRoot 'git'
 $gitExe = Join-Path $gitRoot 'cmd\git.exe'
+Write-Host 'Проверяю локальный Git…'
 if (Test-Path -LiteralPath $gitExe -PathType Leaf) {
     $gitVersion = (& $gitExe --version 2>&1 | Out-String)
     if ($gitVersion -notmatch '2\.56\.1') { Remove-Item -LiteralPath $gitRoot -Recurse -Force }
@@ -75,6 +78,7 @@ Install-VerifiedZip 'MinGit-2.56.1.2-64-bit.zip' 'https://github.com/git-for-win
 $pwshVersion = '7.6.11'
 $pwshRoot = Join-Path $toolRoot 'powershell'
 $pwshExe = Join-Path $pwshRoot 'pwsh.exe'
+Write-Host "Проверяю локальный PowerShell $pwshVersion…"
 if (Test-Path -LiteralPath $pwshExe -PathType Leaf) {
     $pwshProbe = (& $pwshExe -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()' 2>&1 | Out-String)
     if ($pwshProbe -notmatch [regex]::Escape($pwshVersion)) { Remove-Item -LiteralPath $pwshRoot -Recurse -Force }
@@ -84,6 +88,7 @@ Install-VerifiedZip "PowerShell-$pwshVersion-win-x64.zip" "https://github.com/Po
 $jdkVersion = '21.0.13.1-1'
 $jdkArchiveName = "microsoft-jdk-$jdkVersion-windows-x64.zip"
 $jdkRoot = Join-Path $toolRoot 'java'
+Write-Host "Проверяю локальную Java $jdkVersion…"
 $javaExe = (Get-ChildItem -LiteralPath $jdkRoot -Filter java.exe -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName.EndsWith('\bin\java.exe', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1).FullName
 if ($javaExe) {
     $javaStdout = Join-Path $cacheRoot 'java-version.stdout.txt'
@@ -97,6 +102,7 @@ $javaExe = (Get-ChildItem -LiteralPath $jdkRoot -Filter java.exe -File -Recurse 
 
 $venvRoot = Join-Path $Root 'venv'
 $venvPython = Join-Path $venvRoot 'Scripts\python.exe'
+Write-Host 'Проверяю изолированное окружение приложения…'
 if (Test-Path -LiteralPath $venvPython -PathType Leaf) {
     & $venvPython --version *> $null
     if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $venvRoot -Recurse -Force }
@@ -105,6 +111,7 @@ if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
     & $uvExe venv --python $pythonExe $venvRoot
     if ($LASTEXITCODE -ne 0) { throw "Не удалось создать локальное окружение Python (код $LASTEXITCODE)." }
 }
+Write-Host 'Устанавливаю графический интерфейс Qt…'
 & $uvExe pip install --python $venvPython --reinstall --only-binary=:all: 'PySide6-Essentials==6.12.1'
 if ($LASTEXITCODE -ne 0) { throw "Не удалось установить закреплённый PySide6-Essentials (код $LASTEXITCODE)." }
 & $venvPython -c 'import PySide6.QtQuick, PySide6.QtQml'
@@ -116,6 +123,7 @@ $bslUrl = "https://github.com/1c-syntax/bsl-language-server/releases/download/v$
 $dependencyRoot = Join-Path $Root 'dependencies'
 New-Item -ItemType Directory -Force -Path $dependencyRoot | Out-Null
 $bslPath = Join-Path $dependencyRoot "bsl-language-server-$bslVersion-exec.jar"
+Write-Host "Проверяю BSL Language Server $bslVersion…"
 $bslActualHash = if (Test-Path -LiteralPath $bslPath -PathType Leaf) { Get-Sha256 $bslPath } else { '' }
 if ($bslActualHash -ine $bslSha) {
     $bslDownload = Join-Path $cacheRoot "bsl-language-server-$bslVersion-exec.jar"

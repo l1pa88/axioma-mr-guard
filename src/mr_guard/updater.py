@@ -132,6 +132,7 @@ class GitUpdater(QObject):
             return subprocess.run(
                 [git, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=timeout, check=False, env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
             )
         except subprocess.TimeoutExpired as error:
             raise RuntimeError(f"Git не ответил за {timeout} секунд. Проверьте сеть/VPN и повторите проверку.") from error

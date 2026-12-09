@@ -496,13 +496,23 @@ if errorlevel 1 (
 endlocal
 "@
 Set-Content -LiteralPath $launcher -Value $launcherText -Encoding ASCII
+$hiddenLauncher = Join-Path $installRoot 'AxiomaMRGuard.vbs'
+$escapedInstallRoot = $installRoot.Replace('"', '""')
+$escapedLauncher = $launcher.Replace('"', '""')
+$hiddenLauncherText = @"
+Set shell = CreateObject("WScript.Shell")
+shell.CurrentDirectory = "$escapedInstallRoot"
+shell.Run """$escapedLauncher""", 0, False
+"@
+Set-Content -LiteralPath $hiddenLauncher -Value $hiddenLauncherText -Encoding ASCII
 $shortcutPath = ''
 if (-not $testInstall) {
     $desktop = [Environment]::GetFolderPath('Desktop')
     $shortcutPath = Join-Path $desktop 'Axioma MR Guard.lnk'
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = $launcher
+    $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
+    $shortcut.Arguments = "//B //Nologo `"$hiddenLauncher`""
     $shortcut.WorkingDirectory = $installRoot
     $shortcut.Description = 'Мониторинг MR Аксиомы и АФЛ'
     $shortcut.Save()
@@ -522,6 +532,6 @@ if (-not $testInstall) {
     Write-Host 'Системные инструменты не менялись. Перезапуск оболочки для обновления PATH не требуется.'
     if (-not $NoLaunch) {
         $launchNow = Read-Host 'Запустить приложение сейчас? [Y/n]'
-        if ($launchNow -notmatch '^(n|нет)$') { Start-Process -FilePath $launcher -WindowStyle Hidden }
+        if ($launchNow -notmatch '^(n|нет)$') { Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList "//B //Nologo `"$hiddenLauncher`"" -WindowStyle Hidden }
     }
 }

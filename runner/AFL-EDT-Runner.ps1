@@ -66,6 +66,26 @@ function Invoke-EdtRefreshAndBuild {
     return (Invoke-EdtJobIfNeeded -Result $result)
 }
 
+function Get-EdtMarkerFingerprint {
+    param([object[]]$Markers)
+    $signatures = @(
+        foreach ($marker in $Markers) {
+            @(
+                [string]$marker.checkId
+                [string]$marker.message
+                [string]$marker.severity
+                [string]$marker.object
+                [string]$marker.location
+                [string]$marker.source
+            ) -join [char]31
+        }
+    )
+    [Array]::Sort($signatures, [StringComparer]::Ordinal)
+    $payload = [string]::Join("`n", [string[]]$signatures)
+    $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($payload))
+    return [Convert]::ToHexString($hash)
+}
+
 function Invoke-AflGit {
     param([string]$RepositoryRoot, [string[]]$GitArguments)
     $output = & git -C $RepositoryRoot @GitArguments 2>&1
@@ -105,20 +125,41 @@ function Get-EdtMarkersForObjects {
     param([object[]]$Objects, [string]$ProjectName)
     $all = [System.Collections.Generic.List[object]]::new()
     foreach ($objectInfo in $Objects) {
-        $result = $null
-        for ($attempt = 1; $attempt -le 4; $attempt++) {
+        $previousFingerprint = ''
+        $stableReads = 0
+        $stableMarkers = $null
+        for ($attempt = 1; $attempt -le 8; $attempt++) {
             $result = Invoke-EdtTool -Name 'get_validation_errors' -Arguments @{
                 scope = 'object'; projectName = $ProjectName; objectName = $objectInfo.Name; limit = 2000; waitSeconds = 120
             }
-            if ($result.markersReady) { break }
-            if ($attempt -lt 4) { Start-Sleep -Seconds 10 }
+            if ($result.markersReady -ne $true) {
+                $stableReads = 0
+                $previousFingerprint = ''
+                if ($attempt -lt 8) { Start-Sleep -Seconds 5 }
+                continue
+            }
+            if ([int]$result.returned -lt [int]$result.total) {
+                throw "EDT markers are truncated for $($objectInfo.Name): $($result.returned)/$($result.total)."
+            }
+            $currentMarkers = @($result.markers)
+            $fingerprint = Get-EdtMarkerFingerprint -Markers $currentMarkers
+            if ($fingerprint -eq $previousFingerprint) {
+                $stableReads++
+            } else {
+                $previousFingerprint = $fingerprint
+                $stableReads = 1
+            }
+            $stableMarkers = $currentMarkers
+            if ($stableReads -ge 3) { break }
+            if ($attempt -lt 8) { Start-Sleep -Seconds 5 }
         }
-        if (-not $result.markersReady) { throw "EDT markers are not ready for $($objectInfo.Name)." }
-        if ([int]$result.returned -lt [int]$result.total) { throw "EDT markers are truncated for $($objectInfo.Name): $($result.returned)/$($result.total)." }
-        foreach ($marker in $result.markers) {
+        if ($stableReads -lt 3 -or $null -eq $stableMarkers) {
+            throw "EDT markers for $($objectInfo.Name) did not stabilize after refresh/build; refusing to compare a possibly stale snapshot."
+        }
+        foreach ($marker in $stableMarkers) {
             $all.Add([PSCustomObject]@{
                 CheckId = [string]$marker.checkId; Message = [string]$marker.message; Severity = [string]$marker.severity
-                Object = [string]$marker.object; Location = [string]$marker.location; ObjectName = [string]$objectInfo.Name
+                Object = [string]$marker.object; Location = [string]$marker.location; Source = [string]$marker.source; ObjectName = [string]$objectInfo.Name
                 Paths = @($objectInfo.Paths)
             })
         }
@@ -208,14 +249,18 @@ function Invoke-AflEdtMrReview {
     $objects = @(Get-EdtObjectsFromChanges -Changes $Changes)
     if ($objects.Count -eq 0) { throw 'Changed paths could not be mapped to EDT metadata objects.' }
     $mappedPaths = @($objects | ForEach-Object { $_.Paths } | ForEach-Object { [string]$_ })
-    $unmappedPaths = [System.Collections.Generic.List[string]]::new()
+    $unmappedPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($change in $Changes) {
         foreach ($path in @([string]$change.new_path, [string]$change.old_path)) {
-            if ($path -like 'src/afl_uh_conf/src/*' -and $mappedPaths -notcontains $path) { $unmappedPaths.Add($path) }
+            # The root configuration descriptor is not a single metadata object.
+            # Concrete metadata files in this MR still define the EDT validation scope.
+            if ($path -ieq 'src/afl_uh_conf/src/Configuration/Configuration.mdo') { continue }
+            if ($path -like 'src/afl_uh_conf/src/*' -and $mappedPaths -notcontains $path) { [void]$unmappedPaths.Add($path) }
         }
     }
     if ($unmappedPaths.Count -gt 0) {
-        throw "EDT scope is incomplete; changed project files could not be mapped to metadata objects: $($unmappedPaths -join ', ')"
+        $unmappedList = @($unmappedPaths | Sort-Object)
+        throw "EDT scope is incomplete; changed project files could not be mapped to metadata objects: $($unmappedList -join ', ')"
     }
 
     $repo = Invoke-AflGit -RepositoryRoot $ProjectRoot -GitArguments @('rev-parse', '--show-toplevel')
@@ -283,11 +328,22 @@ function Invoke-AflEdtMrReview {
         [Environment]::SetEnvironmentVariable($cfgValue, $oldValue, 'Process')
 
         $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('switch', '--quiet', '--detach', $baseSha); $switched = $true
+        $checkedOutBase = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('rev-parse', 'HEAD')
+        if ($checkedOutBase -ne $baseSha) { throw "EDT baseline checkout mismatch: expected $baseSha, got $checkedOutBase." }
         $null = Invoke-EdtRefreshAndBuild -ProjectName $script:EdtProjectName
         $baseMarkers = @(Get-EdtMarkersForObjects -Objects $objects -ProjectName $script:EdtProjectName)
         $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('switch', '--quiet', '--detach', $sourceSha)
+        $checkedOutSource = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('rev-parse', 'HEAD')
+        if ($checkedOutSource -ne $sourceSha) { throw "EDT MR checkout mismatch: expected $sourceSha, got $checkedOutSource." }
         $null = Invoke-EdtRefreshAndBuild -ProjectName $script:EdtProjectName
         $sourceMarkers = @(Get-EdtMarkersForObjects -Objects $objects -ProjectName $script:EdtProjectName)
+
+        $markerCountDelta = [Math]::Abs($sourceMarkers.Count - $baseMarkers.Count)
+        $largestSnapshot = [Math]::Max($sourceMarkers.Count, $baseMarkers.Count)
+        $materialDeltaLimit = [Math]::Max(100, [Math]::Ceiling($largestSnapshot * 0.25))
+        if ($markerCountDelta -gt $materialDeltaLimit) {
+            throw "EDT marker snapshots changed implausibly after refresh/build (baseline=$($baseMarkers.Count), MR=$($sourceMarkers.Count), delta=$markerCountDelta). EDT findings were withheld; rerun after the workspace finishes refreshing."
+        }
 
         $descriptionCache = @{}
         $baseCounts = ConvertTo-EdtIssueCounts -Markers $baseMarkers -Rules @($rulesData.rules) -DescriptionCache $descriptionCache -ProjectName $script:EdtProjectName
