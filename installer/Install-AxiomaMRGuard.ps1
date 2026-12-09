@@ -243,10 +243,11 @@ if ($testInstall -and -not $ExerciseWizard) {
 } else {
     $defaultProjectRoot = ''
     $projectRootSetting = Get-ExistingEnvironmentValue 'AXIOMA_MR_PROJECT_ROOT'
+    Write-Host 'Укажите папку самого проекта, открытого в EDT. Если проект вложен в монорепозиторий, выберите его подпапку (например, <репозиторий>\src\<проект>), а не корень репозитория. Путь должен совпадать с проектом в EDT.' -ForegroundColor DarkGray
     if ($projectRootSetting) {
-        $projectRootChoice = Read-SettingValue 'AXIOMA_MR_PROJECT_ROOT' 'Путь к локальному Git-проекту, открытому в EDT' $defaultProjectRoot
+        $projectRootChoice = Read-SettingValue 'AXIOMA_MR_PROJECT_ROOT' 'Папка проекта, открытого в EDT' $defaultProjectRoot
     } else {
-        $projectRootChoice = Read-SettingValue 'AXIOMA_MR_PROJECT_ROOT' 'Путь к локальному Git-проекту, открытому в EDT (Enter — настроить мониторинг без EDT-части)' ''
+        $projectRootChoice = Read-SettingValue 'AXIOMA_MR_PROJECT_ROOT' 'Папка проекта, открытого в EDT (Enter — настроить мониторинг без EDT-части)' ''
     }
     $projectRoot = [string]$projectRootChoice.Value
     if (-not [string]::IsNullOrWhiteSpace($projectRoot)) {

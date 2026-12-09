@@ -117,7 +117,7 @@ class StartupEnvironment(QObject):
         if name == "AXIOMA_MR_PROJECT_ROOT":
             project = Path(os.path.expandvars(normalized)).expanduser()
             if not project.is_dir() or not self._is_git_checkout(project):
-                self._set_status("Путь должен указывать на локальный Git checkout, открытый в EDT.")
+                self._set_status("Укажите папку проекта, открытого в EDT. Для вложенного проекта выберите его подпапку, а не корень монорепозитория.")
                 return
             normalized = str(project.resolve())
         if name == "AXIOMA_EDT_MCP_ENDPOINT":
@@ -222,7 +222,7 @@ class StartupEnvironment(QObject):
             if not project_path:
                 self._persist_default("AXIOMA_MR_PROJECT_ROOT", str(project.resolve()))
         else:
-            missing_settings.append({"name": "AXIOMA_MR_PROJECT_ROOT", "value": "", "hint": "Корень локального Git checkout, открытого в EDT; нужен для EDT-ревью."})
+            missing_settings.append({"name": "AXIOMA_MR_PROJECT_ROOT", "value": "", "hint": "Папка самого проекта, открытого в EDT. Если он вложен в монорепозиторий, выберите его подпапку (например, <репозиторий>/src/<проект>), а не корень репозитория."})
             issues.append("Не настроен путь AXIOMA_MR_PROJECT_ROOT. BSL LS сможет запуститься, но EDT-ревью не будет готово.")
 
         endpoint = os.environ.get("AXIOMA_EDT_MCP_ENDPOINT", "http://127.0.0.1:6868/mcp").strip()
