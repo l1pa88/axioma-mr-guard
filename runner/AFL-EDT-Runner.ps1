@@ -15,6 +15,16 @@ $script:EdtProjectName = if ($env:AXIOMA_EDT_PROJECT_NAME) {
 } else {
     ''
 }
+$script:EdtGitRemoteName = if (-not [string]::IsNullOrWhiteSpace($env:AXIOMA_MR_GIT_REMOTE)) {
+    $env:AXIOMA_MR_GIT_REMOTE.Trim()
+} else {
+    'axioma'
+}
+$script:EdtBaseBranch = if (-not [string]::IsNullOrWhiteSpace($env:AXIOMA_MR_EDT_BASE_BRANCH)) {
+    $env:AXIOMA_MR_EDT_BASE_BRANCH.Trim()
+} else {
+    'axioma-dev'
+}
 
 function Get-EdtField {
     param($InputObject, [string]$Name)
@@ -426,8 +436,17 @@ function Invoke-AflEdtMrReview {
     if ($dirty) { throw 'EDT review stopped: the Git working tree is not clean.' }
     $originalHead = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('rev-parse', 'HEAD')
     if (-not $branch) { throw 'EDT review cannot restore the original state because HEAD is detached.' }
-    $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('show-ref', '--verify', '--quiet', 'refs/heads/axioma-dev')
-    $remoteUrl = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('remote', 'get-url', 'axioma')
+    $knownRemoteOutput = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('remote')
+    $knownRemotes = @($knownRemoteOutput -split "`r?`n" | Where-Object { $_ })
+    if ($knownRemotes -cnotcontains $script:EdtGitRemoteName) {
+        throw "Git remote '$($script:EdtGitRemoteName)' не найден. Повторно запустите установщик и выберите remote Аксиомы."
+    }
+    $knownBranchOutput = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('for-each-ref', '--format=%(refname:short)', 'refs/heads')
+    $knownBranches = @($knownBranchOutput -split "`r?`n" | Where-Object { $_ })
+    if ($knownBranches -cnotcontains $script:EdtBaseBranch) {
+        throw "Локальная базовая ветка '$($script:EdtBaseBranch)' не найдена. Получите её в Git и повторно запустите установщик для выбора базовой ветки."
+    }
+    $remoteUrl = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('remote', 'get-url', $script:EdtGitRemoteName)
     $remoteUri = [Uri]$remoteUrl
     $configuredGitLabUrl = [Uri]$env:AXIOMA_MR_AXIOMA_GITLAB_URL
     $configuredProjectPath = ([string]$env:AXIOMA_MR_AXIOMA_PROJECT_PATH).Trim('/')
@@ -438,7 +457,7 @@ function Invoke-AflEdtMrReview {
     $remoteProjectPath = $remoteProjectPath.Trim('/')
     if ($remoteUri.Host -ne $configuredGitLabUrl.Host -or $remoteUri.Port -ne $configuredGitLabUrl.Port -or
         ($configuredProjectPath -and $remoteProjectPath -ne $configuredProjectPath)) {
-        throw "Remote 'axioma' must match the GitLab URL and project path configured in MR Guard."
+        throw "Git remote '$($script:EdtGitRemoteName)' must match the GitLab URL and project path configured in MR Guard."
     }
 
     $health = Invoke-RestMethod -Uri $script:EdtMcpHealthEndpoint -TimeoutSec 3
@@ -450,7 +469,7 @@ function Invoke-AflEdtMrReview {
     }
     $debugState = Invoke-EdtTool -Name 'getState'
     if ($debugState.targets -and @($debugState.targets).Count -gt 0) { throw 'An EDT debug session is active; stopping before Git changes.' }
-    if (-not $ConfirmEdtReview -and (Read-Host "EDT will switch from '$branch' to axioma-dev, validate base/head for MR !$($MergeRequest.iid), then restore '$branch'. Confirm EDT is idle and type YES") -cne 'YES') {
+    if (-not $ConfirmEdtReview -and (Read-Host "EDT will switch from '$branch' to $($script:EdtBaseBranch), validate base/head for MR !$($MergeRequest.iid), then restore '$branch'. Confirm EDT is idle and type YES") -cne 'YES') {
         throw 'EDT workspace switch was not confirmed.'
     }
 
@@ -464,15 +483,15 @@ function Invoke-AflEdtMrReview {
     $oldValue = [Environment]::GetEnvironmentVariable($cfgValue, 'Process')
     try {
         $lock = [IO.File]::Open((Join-Path $lockDir 'edt-review.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-        if ($branch -ne 'axioma-dev') {
-            $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('switch', '--quiet', 'axioma-dev')
+        if ($branch -ne $script:EdtBaseBranch) {
+            $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('switch', '--quiet', $script:EdtBaseBranch)
             $switched = $true
         }
         $env:GIT_CONFIG_COUNT = [string]($cfgCount + 1)
         [Environment]::SetEnvironmentVariable($cfgKey, 'http.extraHeader', 'Process')
         [Environment]::SetEnvironmentVariable($cfgValue, "PRIVATE-TOKEN: $GitLabToken", 'Process')
-        $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('fetch', '--quiet', '--no-tags', 'axioma', "refs/heads/$($MergeRequest.target_branch)")
-        $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('fetch', '--quiet', '--no-tags', 'axioma', "refs/merge-requests/$($MergeRequest.iid)/head")
+        $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('fetch', '--quiet', '--no-tags', $script:EdtGitRemoteName, "refs/heads/$($MergeRequest.target_branch)")
+        $null = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('fetch', '--quiet', '--no-tags', $script:EdtGitRemoteName, "refs/merge-requests/$($MergeRequest.iid)/head")
         $fetchedHead = Invoke-AflGit -RepositoryRoot $repo -GitArguments @('rev-parse', 'FETCH_HEAD')
         $sourceSha = [string]$MergeRequest.diff_refs.head_sha
         if ($fetchedHead -ne $sourceSha) { throw 'MR HEAD changed after GitLab API read; retry the review.' }

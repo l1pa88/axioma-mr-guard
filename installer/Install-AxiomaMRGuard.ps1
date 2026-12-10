@@ -108,6 +108,26 @@ function Read-SettingValue([string]$Name, [string]$Prompt, [string]$DefaultValue
     return [pscustomobject]@{ Value = $answer.Trim(); PersistUser = -not [string]::IsNullOrWhiteSpace($answer) }
 }
 
+function Select-InstallerChoice([string]$Prompt, [object[]]$Items, [string]$Preferred = '') {
+    if ($Items.Count -eq 0) { throw "Невозможно выбрать значение для настройки: $Prompt" }
+    $names = @($Items | ForEach-Object { [string]$_.Name })
+    $defaultIndex = [Array]::IndexOf($names, $Preferred)
+    if ($defaultIndex -lt 0) { $defaultIndex = 0 }
+    Write-Host "`n$Prompt" -ForegroundColor Cyan
+    for ($index = 0; $index -lt $Items.Count; $index++) {
+        $defaultText = if ($index -eq $defaultIndex) { '  (по умолчанию)' } else { '' }
+        Write-Host ("  {0}. {1} — {2}{3}" -f ($index + 1), $Items[$index].Name, $Items[$index].Description, $defaultText)
+    }
+    $answer = Read-Host "Введите номер или имя (Enter — $($Items[$defaultIndex].Name))"
+    if ([string]::IsNullOrWhiteSpace($answer)) { return [string]$Items[$defaultIndex].Name }
+    $number = 0
+    if ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $Items.Count) {
+        return [string]$Items[$number - 1].Name
+    }
+    if ($names -ccontains $answer.Trim()) { return $answer.Trim() }
+    throw "Выбор '$answer' не найден. Повторно запустите установщик и выберите значение из списка."
+}
+
 function Set-UserSecret([string]$Name, [string]$Value) {
     if ([string]::IsNullOrWhiteSpace($Value)) { return }
     [Environment]::SetEnvironmentVariable($Name, $Value, 'User')
@@ -229,6 +249,8 @@ if ($testInstall -and -not $ExerciseWizard) {
 Write-Step 3 'Настройка локального ревью-раннера'
 if ($testInstall -and -not $ExerciseWizard) {
     $projectRoot = $env:AXIOMA_MR_PROJECT_ROOT
+    $axiomaGitRemote = $env:AXIOMA_MR_GIT_REMOTE
+    $edtBaseBranch = $env:AXIOMA_MR_EDT_BASE_BRANCH
     $edtProjectName = if ($env:AXIOMA_EDT_PROJECT_NAME) { $env:AXIOMA_EDT_PROJECT_NAME } else { 'afl_uh_conf' }
     $edtEndpoint = if ($env:AXIOMA_EDT_MCP_ENDPOINT) { $env:AXIOMA_EDT_MCP_ENDPOINT } else { 'http://127.0.0.1:6868/mcp' }
     $outputRoot = Join-Path $TestRoot 'reports'
@@ -260,6 +282,60 @@ if ($testInstall -and -not $ExerciseWizard) {
             $projectRoot = ''
         }
     }
+    $axiomaGitRemote = ''
+    $edtBaseBranch = ''
+    if (-not [string]::IsNullOrWhiteSpace($projectRoot)) {
+        $configuredRemote = Get-ExistingEnvironmentValue 'AXIOMA_MR_GIT_REMOTE'
+        $configuredBranch = Get-ExistingEnvironmentValue 'AXIOMA_MR_EDT_BASE_BRANCH'
+        $remoteNames = @(& git -C $projectRoot remote 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $remoteChoices = @(
+            foreach ($remoteName in $remoteNames) {
+                $url = (& git -C $projectRoot remote get-url $remoteName 2>$null | Select-Object -First 1)
+                [PSCustomObject]@{ Name = [string]$remoteName; Description = [string]$url }
+            }
+        )
+        if ($remoteChoices.Count -eq 0) {
+            Write-Host "В '$projectRoot' не настроены Git remotes. EDT-ревью будет установлено, но запуск потребует настройки remote через повторный запуск мастера." -ForegroundColor Yellow
+        } else {
+            $preferredRemote = if ($configuredRemote) { [string]$configuredRemote.Value } else { '' }
+            if (-not $preferredRemote) {
+                $matchingRemoteNames = @(
+                    foreach ($choice in $remoteChoices) {
+                        $candidateUri = $null
+                        if ([Uri]::TryCreate([string]$choice.Description, [UriKind]::Absolute, [ref]$candidateUri) -and
+                            $candidateUri.Host -eq $axiomaEndpoint.Host -and $candidateUri.Port -eq $axiomaEndpoint.Port) {
+                            [string]$choice.Name
+                        }
+                    }
+                )
+                if ($matchingRemoteNames.Count -eq 1) { $preferredRemote = [string]$matchingRemoteNames[0] }
+            }
+            if (-not $preferredRemote -and $remoteNames -ccontains 'origin') { $preferredRemote = 'origin' }
+            if (-not $preferredRemote) { $preferredRemote = [string]$remoteNames[0] }
+            $axiomaGitRemote = Select-InstallerChoice 'Выберите remote репозитория GitLab Аксиомы' $remoteChoices $preferredRemote
+        }
+
+        $branchNames = @(& git -C $projectRoot for-each-ref '--format=%(refname:short)' refs/heads 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($branchNames.Count -eq 0) {
+            Write-Host "В '$projectRoot' нет локальных веток. EDT-ревью будет установлено, но запуск потребует получить базовую ветку и повторно пройти мастер." -ForegroundColor Yellow
+        } else {
+            $branchChoices = @($branchNames | ForEach-Object { [PSCustomObject]@{ Name = [string]$_; Description = 'локальная ветка' } })
+            $preferredBranch = if ($configuredBranch) { [string]$configuredBranch.Value } else { '' }
+            if (-not $preferredBranch) {
+                foreach ($candidate in @('axioma-dev', 'dev', 'develop', 'development', 'main', 'master')) {
+                    if ($branchNames -ccontains $candidate) { $preferredBranch = $candidate; break }
+                }
+            }
+            if (-not $preferredBranch) {
+                $preferredBranch = (& git -C $projectRoot branch --show-current 2>$null | Select-Object -First 1)
+            }
+            if (-not $preferredBranch -or $branchNames -cnotcontains $preferredBranch) { $preferredBranch = [string]$branchNames[0] }
+            Write-Host 'Эту локальную ветку раннер будет выбирать перед временным переключением на коммиты MR, затем вернёт исходную ветку.' -ForegroundColor DarkGray
+            $edtBaseBranch = Select-InstallerChoice 'Выберите локальную базовую ветку EDT-ревью' $branchChoices $preferredBranch
+        }
+        [Environment]::SetEnvironmentVariable('AXIOMA_MR_GIT_REMOTE', $axiomaGitRemote, 'Process')
+        [Environment]::SetEnvironmentVariable('AXIOMA_MR_EDT_BASE_BRANCH', $edtBaseBranch, 'Process')
+    }
     $edtProjectSetting = Read-SettingValue 'AXIOMA_EDT_PROJECT_NAME' 'Имя проекта в EDT' 'afl_uh_conf'
     $edtEndpointSetting = Read-SettingValue 'AXIOMA_EDT_MCP_ENDPOINT' 'Адрес локального EDT MCP Companion' 'http://127.0.0.1:6868/mcp'
     $defaultOutputRoot = Join-Path $env:USERPROFILE 'Documents\AFL-MR-Reviews'
@@ -274,9 +350,10 @@ if ($testInstall -and -not $ExerciseWizard) {
 $existingProjectPath = Get-ExistingEnvironmentValue 'AXIOMA_MR_AXIOMA_PROJECT_PATH'
 $axiomaProjectPath = if ($existingProjectPath) { [string]$existingProjectPath.Value } else { '' }
 $projectPathSetting = [pscustomobject]@{ Value = $axiomaProjectPath; PersistUser = ($existingProjectPath -and $existingProjectPath.Scope -eq 'текущего процесса') }
-if (-not $testInstall -and -not [string]::IsNullOrWhiteSpace($projectRoot)) {
-    $axiomaRemoteUrl = (& git -C $projectRoot remote get-url axioma 2>$null | Select-Object -First 1)
+if (-not [string]::IsNullOrWhiteSpace($projectRoot) -and -not [string]::IsNullOrWhiteSpace($axiomaGitRemote)) {
+    $axiomaRemoteUrl = (& git -C $projectRoot remote get-url $axiomaGitRemote 2>$null | Select-Object -First 1)
     if ($LASTEXITCODE -eq 0 -and $axiomaRemoteUrl) {
+        [Environment]::SetEnvironmentVariable('AXIOMA_MR_GIT_REMOTE', $axiomaGitRemote, 'Process')
         $remoteUri = $null
         if ([Uri]::TryCreate([string]$axiomaRemoteUrl, [UriKind]::Absolute, [ref]$remoteUri)) {
             $configuredUri = Get-EndpointParts $axiomaUrl 'AXIOMA_MR_AXIOMA_GITLAB_URL'
@@ -440,6 +517,8 @@ if (-not $testInstall) {
     if ($sonarSecret.PersistUser) { Set-UserSecret 'SONARQUBE_API_TOKEN' $sonarToken }
     if ($trackerSecret.PersistUser) { Set-UserSecret 'YANDEX_TRACKER_TOKEN' $trackerToken }
     if (-not [string]::IsNullOrWhiteSpace($projectRoot) -and $projectRootChoice.PersistUser) { Set-UserSetting 'AXIOMA_MR_PROJECT_ROOT' $projectRoot }
+    if (-not [string]::IsNullOrWhiteSpace($projectRoot) -and -not [string]::IsNullOrWhiteSpace($axiomaGitRemote)) { Set-UserSetting 'AXIOMA_MR_GIT_REMOTE' $axiomaGitRemote }
+    if (-not [string]::IsNullOrWhiteSpace($projectRoot) -and -not [string]::IsNullOrWhiteSpace($edtBaseBranch)) { Set-UserSetting 'AXIOMA_MR_EDT_BASE_BRANCH' $edtBaseBranch }
     if ($edtEndpointSetting.PersistUser) {
         Set-UserSetting 'AXIOMA_EDT_MCP_ENDPOINT' $edtEndpoint
         Set-UserSetting 'AXIOMA_EDT_MCP_HEALTH_URL' $edtHealthUrl
@@ -529,6 +608,8 @@ Write-Host "BSL Language Server: $bslJarPath" -ForegroundColor Green
 if ($shortcutPath) { Write-Host "Ярлык создан на рабочем столе: $shortcutPath" -ForegroundColor Green }
 if ([string]::IsNullOrWhiteSpace($projectRoot)) {
     Write-Host 'EDT-часть не привязана к рабочей копии. Заполните AXIOMA_MR_PROJECT_ROOT в пользовательских переменных Windows после клонирования проекта.' -ForegroundColor Yellow
+} elseif ([string]::IsNullOrWhiteSpace($axiomaGitRemote) -or [string]::IsNullOrWhiteSpace($edtBaseBranch)) {
+    Write-Host 'Имена Git remote и базовой локальной ветки не настроены; EDT-ревью будет недоступно до повторной настройки рабочей копии в мастере.' -ForegroundColor Yellow
 }
 if (-not $testInstall) {
     Write-Host 'Системные инструменты не менялись. Перезапуск оболочки для обновления PATH не требуется.'
