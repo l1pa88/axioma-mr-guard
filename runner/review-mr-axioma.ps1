@@ -768,6 +768,43 @@ if ($changesResponse.PSObject.Properties.Name -contains 'overflow' -and $changes
     throw 'GitLab reports an overflowed diff. Review is stopped to avoid analyzing an incomplete change set.'
 }
 
+# Some GitLab versions return an empty `diff` from /changes while the dedicated
+# /diffs endpoint still has the patch. Recover those patches before falling
+# back to local blob comparison later in the review.
+$emptyDiffChanges = @($changesResponse.changes | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.diff) })
+if ($emptyDiffChanges.Count -gt 0) {
+    try {
+        $diffEntries = [System.Collections.Generic.List[object]]::new()
+        $diffPage = 1
+        do {
+            $pageEntries = @(Invoke-GitLabGet -Uri "$mrApi/diffs?per_page=100&page=$diffPage")
+            foreach ($entry in $pageEntries) { $diffEntries.Add($entry) }
+            $diffPage++
+        } while ($pageEntries.Count -eq 100)
+
+        $diffByPath = @{}
+        foreach ($entry in $diffEntries) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$entry.new_path)) {
+                $diffByPath[[string]$entry.new_path] = $entry
+            }
+        }
+        $recoveredDiffCount = 0
+        foreach ($change in $emptyDiffChanges) {
+            $path = [string]$change.new_path
+            if ($diffByPath.ContainsKey($path) -and -not [string]::IsNullOrWhiteSpace([string]$diffByPath[$path].diff)) {
+                $change.diff = [string]$diffByPath[$path].diff
+                $recoveredDiffCount++
+            }
+        }
+        if ($recoveredDiffCount -gt 0) {
+            Write-Host "Recovered omitted diff for $recoveredDiffCount file(s) from GitLab /diffs API."
+        }
+    }
+    catch {
+        Write-Warning "GitLab /diffs API did not recover omitted patches; using safe local diff reconstruction where possible. $($_.Exception.Message)"
+    }
+}
+
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $runSuffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $outputDir = Join-Path $OutputRoot ("MR-{0}-{1}-{2}" -f $mrIid, $timestamp, $runSuffix)
@@ -891,13 +928,23 @@ foreach ($change in $changesResponse.changes) {
         if ($sourceRecord) { $effectiveDiffByRepositoryPath[$normalizedRepositoryPath] = [string]$change.diff }
         continue
     }
-    if ([bool]$change.new_file -or [string]::IsNullOrWhiteSpace($baselineRefForDiff)) {
-        throw "GitLab returned an empty diff for $repositoryPath and no safe baseline is available. Review is stopped instead of treating it as unchanged."
+    if ([string]::IsNullOrWhiteSpace($baselineRefForDiff)) {
+        throw "GitLab returned an empty diff for $repositoryPath and the MR has no base revision. Review is stopped instead of treating it as unchanged."
     }
 
     $baselineCheckPath = Join-Path (Join-Path $workspace 'baseline-diff') (ConvertTo-ProjectRelativePath -RepositoryPath ([string]$change.old_path))
-    $baselinePath = Save-GitLabRepositoryBlob -RepositoryPath ([string]$change.old_path) `
-        -Ref $baselineRefForDiff -DestinationPath $baselineCheckPath
+    if ([bool]$change.new_file) {
+        # GitLab explicitly says the path does not exist at the MR base. An
+        # empty file is therefore the safe baseline for reconstructing a new
+        # file when GitLab omits its diff (as it does for large Form.form files).
+        $baselineDirectory = Split-Path -Parent $baselineCheckPath
+        New-Item -ItemType Directory -Path $baselineDirectory -Force | Out-Null
+        [IO.File]::WriteAllText($baselineCheckPath, '')
+        $baselinePath = [IO.Path]::GetFullPath($baselineCheckPath)
+    } else {
+        $baselinePath = Save-GitLabRepositoryBlob -RepositoryPath ([string]$change.old_path) `
+            -Ref $baselineRefForDiff -DestinationPath $baselineCheckPath
+    }
     $baselineBlobByRepositoryPath[$normalizedRepositoryPath] = $baselinePath
     $sourceText = [IO.File]::ReadAllText([string]$sourceRecord.LocalPath)
     $baselineText = [IO.File]::ReadAllText($baselinePath)
@@ -919,13 +966,18 @@ foreach ($change in $changesResponse.changes) {
     $effectiveDiffByRepositoryPath[$normalizedRepositoryPath] = $effectiveDiffText
     $lineSets = Get-DiffLineSets -DiffText $effectiveDiffText
     $lineMapsByRepositoryPath[$normalizedRepositoryPath] = $lineSets
+    if ($sourceRecord.PSObject.Properties.Name -contains 'LineSets') {
+        $sourceRecord.LineSets = $lineSets
+    }
     if ($sourceRecord.PSObject.Properties.Name -contains 'AddedLineCount' -and $sourceRecord.LocalPath) {
         $lineMaps[[IO.Path]::GetFullPath([string]$sourceRecord.LocalPath)] = $lineSets
         $sourceRecord.AddedLineCount = $lineSets.Added.Count
         $sourceRecord.HunkLineCount = $lineSets.Hunk.Count
-        $sourceRecord.Status = 'modified; GitLab diff omitted, reconstructed from base/head blobs'
-    } else {
-        $sourceRecord.LineSets = $lineSets
+        $sourceRecord.Status = if ([bool]$change.new_file) {
+            'added; GitLab diff omitted, reconstructed from empty baseline'
+        } else {
+            'modified; GitLab diff omitted, reconstructed from base/head blobs'
+        }
     }
     $diffFallbackRecords.Add([PSCustomObject]@{ File = $repositoryPath; AddedLineCount = $lineSets.Added.Count; HunkLineCount = $lineSets.Hunk.Count })
 }
