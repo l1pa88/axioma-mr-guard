@@ -27,3 +27,6 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Local hidden-window launcher for the development checkout
+run_gui.vbs

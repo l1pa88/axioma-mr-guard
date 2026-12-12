@@ -97,7 +97,12 @@ function Invoke-CancellableProcess {
 if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
     throw 'Set AXIOMA_MR_PROJECT_ROOT to the local Git checkout opened in EDT.'
 }
-$ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot)
+$ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot.Trim().Trim('"'))
+# Accept both the checkout root and its internal .git directory. Git commands
+# and EDT's project mapping require the working tree root.
+if ([IO.Path]::GetFileName($ProjectRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) -ieq '.git') {
+    $ProjectRoot = Split-Path -Parent $ProjectRoot
+}
 $gitRoot = & git -C $ProjectRoot rev-parse --show-toplevel 2>$null
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($gitRoot | Out-String).Trim())) {
     throw "ProjectRoot is not a Git checkout: $ProjectRoot"
@@ -324,33 +329,48 @@ function Get-DiffExcerpt {
 
     $lines = [regex]::Split($DiffText, '\r?\n')
     for ($index = 0; $index -lt $lines.Count; $index++) {
-        if ($lines[$index] -notmatch '^@@ -\d+(?:,\d+)? \+(?<newStart>\d+)(?:,\d+)? @@') { continue }
+        if ($lines[$index] -notmatch '^@@ -(?<oldStart>\d+)(?:,\d+)? \+(?<newStart>\d+)(?:,\d+)? @@') { continue }
         $header = $lines[$index]
-        $newLine = [int]$Matches.newStart
+        $oldStart = [int]$Matches.oldStart
+        $hunkNewStart = [int]$Matches.newStart
+        $newLine = $hunkNewStart
+        $oldLine = $oldStart
         $records = [System.Collections.Generic.List[object]]::new()
         $targetIndex = -1
         for ($cursor = $index + 1; $cursor -lt $lines.Count; $cursor++) {
             $line = $lines[$cursor]
             if ($line -match '^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@') { break }
             if ($line.StartsWith('+')) {
-                $records.Add([PSCustomObject]@{ Text = $line; NewLine = $newLine })
+                $records.Add([PSCustomObject]@{ Text = $line; OldLine = $null; NewLine = $newLine })
                 if ($newLine -eq $TargetLine) { $targetIndex = $records.Count - 1 }
                 $newLine++
             }
             elseif ($line.StartsWith('-')) {
-                $records.Add([PSCustomObject]@{ Text = $line; NewLine = $newLine })
+                $records.Add([PSCustomObject]@{ Text = $line; OldLine = $oldLine; NewLine = $null })
+                $oldLine++
             }
             elseif ($line.StartsWith(' ')) {
-                $records.Add([PSCustomObject]@{ Text = $line; NewLine = $newLine })
+                $records.Add([PSCustomObject]@{ Text = $line; OldLine = $oldLine; NewLine = $newLine })
                 if ($newLine -eq $TargetLine -and $targetIndex -lt 0) { $targetIndex = $records.Count - 1 }
+                $oldLine++
                 $newLine++
             }
         }
         if ($targetIndex -lt 0) { continue }
         $from = [Math]::Max(0, $targetIndex - $Context)
         $to = [Math]::Min($records.Count - 1, $targetIndex + $Context)
+        $selectedRecords = @($records.GetRange($from, $to - $from + 1))
+        $oldCount = @($selectedRecords | Where-Object { $null -ne $_.OldLine }).Count
+        $newCount = @($selectedRecords | Where-Object { $null -ne $_.NewLine }).Count
+        $precedingRecords = if ($from -gt 0) { @($records.GetRange(0, $from)) } else { @() }
+        $oldBefore = @($precedingRecords | Where-Object { $null -ne $_.OldLine }).Count
+        $newBefore = @($precedingRecords | Where-Object { $null -ne $_.NewLine }).Count
+        $excerptOldStart = if ($oldCount -gt 0) { [int]($selectedRecords | Where-Object { $null -ne $_.OldLine } | Select-Object -First 1).OldLine } else { $oldStart + $oldBefore }
+        $excerptNewStart = if ($newCount -gt 0) { [int]($selectedRecords | Where-Object { $null -ne $_.NewLine } | Select-Object -First 1).NewLine } else { $hunkNewStart + $newBefore }
+        $sectionText = if ($header -match '^@@.*?@@(?<section>.*)$') { [string]$Matches.section } else { '' }
+        $excerptHeader = "@@ -$excerptOldStart,$oldCount +$excerptNewStart,$newCount @@$sectionText"
         $excerpt = [System.Collections.Generic.List[string]]::new()
-        $excerpt.Add($header)
+        $excerpt.Add($excerptHeader)
         for ($recordIndex = $from; $recordIndex -le $to; $recordIndex++) {
             $excerpt.Add([string]$records[$recordIndex].Text)
         }

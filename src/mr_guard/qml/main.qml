@@ -1400,8 +1400,9 @@ ApplicationWindow {
                                 }
                                 Label { Layout.fillWidth: true; text: modelData.location; color: "#64748b"; wrapMode: Text.Wrap }
                                 TextArea {
+                                    id: inlineDiffText
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 190
+                                    Layout.preferredHeight: Math.min(190, Math.max(42, contentHeight + topPadding + bottomPadding + 8))
                                     visible: modelData.inDiff && modelData.diffExcerpt.length > 0
                                     text: modelData.diffHtml
                                     textFormat: TextEdit.RichText

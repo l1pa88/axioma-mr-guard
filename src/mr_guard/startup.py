@@ -130,6 +130,8 @@ class StartupEnvironment(QObject):
         normalized = value.strip().strip('"')
         if name == "AXIOMA_MR_PROJECT_ROOT":
             project = Path(os.path.expandvars(normalized)).expanduser()
+            if project.name.lower() == ".git":
+                project = project.parent
             if not project.is_dir() or not self._is_git_checkout(project):
                 self._set_status("Укажите папку проекта, открытого в EDT. Для вложенного проекта выберите его подпапку, а не корень монорепозитория.")
                 return
@@ -233,9 +235,15 @@ class StartupEnvironment(QObject):
 
         project_path = os.environ.get("AXIOMA_MR_PROJECT_ROOT", "").strip()
         project = Path(os.path.expandvars(project_path)).expanduser() if project_path else self._default_project()
+        if project and project.name.lower() == ".git":
+            project = project.parent
         if project and project.is_dir() and self._is_git_checkout(project):
+            normalized_project = str(project.resolve())
             if not project_path:
                 self._persist_default("AXIOMA_MR_PROJECT_ROOT", str(project.resolve()))
+            elif normalized_project != str(Path(os.path.expandvars(project_path)).expanduser().resolve()):
+                self._set_user_environment("AXIOMA_MR_PROJECT_ROOT", normalized_project)
+                project_path = normalized_project
         else:
             missing_settings.append({"name": "AXIOMA_MR_PROJECT_ROOT", "value": "", "hint": "Папка самого проекта, открытого в EDT. Если он вложен в монорепозиторий, выберите его подпапку (например, <репозиторий>/src/<проект>), а не корень репозитория."})
             issues.append("Не настроен путь AXIOMA_MR_PROJECT_ROOT. BSL LS сможет запуститься, но EDT-ревью не будет готово.")

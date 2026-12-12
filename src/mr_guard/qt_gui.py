@@ -48,9 +48,11 @@ CHECK_NAMES = ("mr_title", "branch_name", "milestone", "pipeline", "tested_after
 
 
 def _render_diff_excerpt_html(diff_excerpt: str) -> str:
-    """Render unified diff with GitLab/VS Code style rows and word-level changes."""
+    """Render unified diff with old/new line numbers and word-level changes."""
     lines = diff_excerpt.splitlines()
     rendered: list[str] = []
+    old_line = 0
+    new_line = 0
 
     def escaped(text: str) -> str:
         return html.escape(text, quote=True).replace(" ", "&nbsp;")
@@ -72,36 +74,74 @@ def _render_diff_excerpt_html(diff_excerpt: str) -> str:
                     new_parts.append(f'<span style="background-color:#1d603f;color:#d7ffe5">{escaped(new_text)}</span>')
         return "".join(old_parts), "".join(new_parts)
 
+    def line_numbers(old_number: int | None, new_number: int | None) -> str:
+        old_text = f"{old_number:>5}" if old_number is not None else "     "
+        new_text = f"{new_number:>5}" if new_number is not None else "     "
+        return (
+            '<span style="color:#718096">'
+            f"{html.escape(old_text)} {html.escape(new_text)}  "
+            "</span>"
+        )
+
+    def render_change(numbered_text: str, old_number: int | None, new_number: int | None, color: str) -> str:
+        marker, text = numbered_text[0], numbered_text[1:]
+        marker_color = "#f0a3ae" if marker == "−" else "#9be2b4"
+        return (
+            line_numbers(old_number, new_number)
+            + f'<span style="background-color:{color};color:{marker_color}">'
+            + f'<span style="color:{marker_color}">{marker} </span>{text}</span>'
+        )
+
     index = 0
     while index < len(lines):
         line = lines[index]
+        hunk = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+        if hunk:
+            old_start = int(hunk.group(1))
+            old_count = int(hunk.group(2) or 1)
+            new_start = int(hunk.group(3))
+            new_count = int(hunk.group(4) or 1)
+            # A zero-length side denotes a position between lines, so its next
+            # context line starts one line after the hunk coordinate.
+            old_line = old_start + (1 if old_count == 0 else 0)
+            new_line = new_start + (1 if new_count == 0 else 0)
+            rendered.append(f'<span style="color:#8aa2c2">{escaped(line)}</span>')
+            index += 1
+            continue
         if line.startswith("-") and not line.startswith("---"):
-            removed: list[str] = []
-            added: list[str] = []
+            removed: list[tuple[int, str]] = []
+            added: list[tuple[int, str]] = []
             while index < len(lines) and lines[index].startswith("-") and not lines[index].startswith("---"):
-                removed.append(lines[index][1:])
+                removed.append((old_line, lines[index][1:]))
+                old_line += 1
                 index += 1
             while index < len(lines) and lines[index].startswith("+") and not lines[index].startswith("+++"):
-                added.append(lines[index][1:])
+                added.append((new_line, lines[index][1:]))
+                new_line += 1
                 index += 1
             pair_count = min(len(removed), len(added))
             for pair_index in range(pair_count):
-                old_html, new_html = changed_pair(removed[pair_index], added[pair_index])
-                rendered.append(f'<span style="background-color:#321f27;color:#f0a3ae">− {old_html}</span>')
-                rendered.append(f'<span style="background-color:#1d3028;color:#9be2b4">+ {new_html}</span>')
-            for old in removed[pair_count:]:
-                rendered.append(f'<span style="background-color:#321f27;color:#f0a3ae">− {escaped(old)}</span>')
-            for new in added[pair_count:]:
-                rendered.append(f'<span style="background-color:#1d3028;color:#9be2b4">+ {escaped(new)}</span>')
+                old_number, old_text = removed[pair_index]
+                new_number, new_text = added[pair_index]
+                old_html, new_html = changed_pair(old_text, new_text)
+                rendered.append(render_change("− " + old_html, old_number, None, "#321f27"))
+                rendered.append(render_change("+ " + new_html, None, new_number, "#1d3028"))
+            for old_number, old_text in removed[pair_count:]:
+                rendered.append(render_change("− " + escaped(old_text), old_number, None, "#321f27"))
+            for new_number, new_text in added[pair_count:]:
+                rendered.append(render_change("+ " + escaped(new_text), None, new_number, "#1d3028"))
             continue
         if line.startswith("+") and not line.startswith("+++"):
-            rendered.append(f'<span style="background-color:#1d3028;color:#9be2b4">+ {escaped(line[1:])}</span>')
-        elif line.startswith("@@"):
-            rendered.append(f'<span style="color:#8aa2c2">{escaped(line)}</span>')
+            rendered.append(render_change("+ " + escaped(line[1:]), None, new_line, "#1d3028"))
+            new_line += 1
         elif line == "…":
             rendered.append(f'<span style="color:#728198">{escaped(line)}</span>')
+        elif line.startswith(" "):
+            rendered.append(line_numbers(old_line, new_line) + f'<span style="color:#c8d1df">{escaped(line)}</span>')
+            old_line += 1
+            new_line += 1
         else:
-            rendered.append(f'<span style="color:#c8d1df">{escaped(line)}</span>')
+            rendered.append(line_numbers(None, None) + f'<span style="color:#c8d1df">{escaped(line)}</span>')
         index += 1
     return '<pre style="margin:0; color:#c8d1df; background-color:#171b22; white-space:pre;">' + "<br/>".join(rendered) + "</pre>"
 

@@ -266,6 +266,9 @@ if ($testInstall -and -not $ExerciseWizard) {
     $projectRoot = [string]$projectRootChoice.Value
     if (-not [string]::IsNullOrWhiteSpace($projectRoot)) {
         $projectRoot = [IO.Path]::GetFullPath($projectRoot.Trim('"'))
+        if ([IO.Path]::GetFileName($projectRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) -ieq '.git') {
+            $projectRoot = Split-Path -Parent $projectRoot
+        }
         $gitMetadata = $projectRoot
         $isGitCheckout = $false
         while ($gitMetadata) {
