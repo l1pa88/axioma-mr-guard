@@ -2360,6 +2360,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Axioma MR Guard · Qt Quick")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--update-ready-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     log_path = APP_DIR / "data" / "mr_guard.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2368,9 +2369,12 @@ def main() -> None:
     app.setApplicationName("Axioma MR Guard")
     environment_manager = StartupEnvironment(APP_DIR, args.config)
     bridge = MrGuardBridge(args.config)
-    update_manager = GitUpdater(APP_DIR)
+    update_manager = GitUpdater(APP_DIR, args.config)
     bridge.eventSignal.connect(bridge._runner_event)
     engine = QQmlApplicationEngine()
+    engine.warnings.connect(lambda warnings: logging.warning(
+        "QML: %s", "\n".join(warning.toString() for warning in warnings),
+    ))
     engine.rootContext().setContextProperty("backend", bridge)
     engine.rootContext().setContextProperty("mrModel", bridge.model)
     engine.rootContext().setContextProperty("aflModel", bridge.afl_model)
@@ -2381,6 +2385,8 @@ def main() -> None:
     if not engine.rootObjects():
         raise RuntimeError(f"Qt Quick не смог загрузить интерфейс: {qml_path}")
     update_manager.restartRequested.connect(app.quit)
+    if args.update_ready_file:
+        QTimer.singleShot(0, args.update_ready_file.touch)
     QTimer.singleShot(300, environment_manager.checkNow)
     if args.smoke_test:
         QTimer.singleShot(1800, app.quit)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "axioma-mr-guard"
-version = "0.1.0"
+version = "0.1.1"
 description = "Extensible polling service for Axioma GitLab merge request checks"
 requires-python = ">=3.11"
 dependencies = ["PySide6>=6.8,<7"]

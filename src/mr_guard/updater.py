@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -22,13 +23,30 @@ DEFAULT_REPOSITORY = "https://github.com/l1pa88/axioma-mr-guard.git"
 DEFAULT_BRANCH = "main"
 
 
+def _remove_update_dir(path: Path) -> None:
+    def retry_readonly(remove, name, exc_info) -> None:
+        if os.name == "nt" and isinstance(exc_info[1], PermissionError) and Path(name).is_file():
+            os.chmod(name, stat.S_IWRITE)
+            remove(name)
+        else:
+            raise exc_info[1]
+
+    try:
+        shutil.rmtree(path, onerror=retry_readonly)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        LOGGER.warning("Could not clean update directory %s", path, exc_info=True)
+
+
 class GitUpdater(QObject):
     changed = Signal()
     restartRequested = Signal()
 
-    def __init__(self, install_root: Path) -> None:
+    def __init__(self, install_root: Path, config_path: Path) -> None:
         super().__init__()
         self.install_root = install_root.resolve()
+        self.config_path = config_path.resolve()
         self.manifest_path = self.install_root / "build-info.json"
         self._manifest = self._read_manifest()
         self._available = False
@@ -95,7 +113,7 @@ class GitUpdater(QObject):
             return
         if self._checking or self._installing:
             return
-        self._set_state(checking=True, status="Проверяю origin/main…")
+        self._set_state(checking=True, status=f"Проверяю ветку {self._branch()}…")
         threading.Thread(target=self._check_worker, daemon=True, name="mr-guard-update-check").start()
 
     @Slot()
@@ -207,23 +225,36 @@ class GitUpdater(QObject):
                 "repository": repository, "dirty": False, "managed": True,
             }
             (stage_repo / "build-info.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            launcher = self.install_root / "AxiomaMRGuard.cmd"
             venv_python = self.install_root / "venv" / "Scripts" / "python.exe"
-            if not launcher.is_file() or not venv_python.is_file():
-                raise RuntimeError("Не найдены launcher или виртуальное окружение приложения. Запустите мастер установки, затем повторите обновление.")
+            if not venv_python.is_file() or not venv_python.with_name("pythonw.exe").is_file():
+                raise RuntimeError("Восстановите локальное окружение Python через мастер установки.")
+            # Run the helper outside the package it will replace.
+            helper_script = stage / "apply-update.py"
+            shutil.copyfile(__file__, helper_script)
             helper = [
-                str(venv_python), "-m", "mr_guard.updater", "--apply", str(stage_repo),
-                str(self.install_root), str(os.getpid()), str(launcher),
+                str(venv_python), str(helper_script), "--apply", str(stage_repo),
+                str(self.install_root), str(os.getpid()), str(self.config_path),
             ]
             env = os.environ.copy()
             env["PYTHONPATH"] = str(self.install_root)
+            env["PYTHONIOENCODING"] = "utf-8"
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-            subprocess.Popen(helper, cwd=str(self.install_root), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+            probe = subprocess.run(
+                [str(venv_python), "-c", "import PySide6.QtQuick, PySide6.QtQml"],
+                cwd=self.install_root, env=env, capture_output=True, timeout=30, creationflags=flags,
+            )
+            if probe.returncode:
+                raise RuntimeError("Qt Quick недоступен. Восстановите локальное окружение приложения.")
+            with (parent / "AxiomaMRGuard-update.log").open("a", encoding="utf-8") as log:
+                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} Prepared update to {commit}.\n")
+                log.flush()
+                subprocess.Popen(helper, cwd=self.install_root, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
             self._set_state(installing=True, available=False, status=f"Обновление до {version_match.group(1)} подготовлено. Закрываю приложение для замены файлов и перезапуска…")
             self.restartRequested.emit()
         except Exception as error:
             if stage and stage.exists():
-                shutil.rmtree(stage, ignore_errors=True)
+                _remove_update_dir(stage)
             self._set_state(installing=False, available=True, status=f"Не удалось подготовить обновление: {error}")
 
     def _set_state(self, *, status: str | None = None, checking: bool | None = None, installing: bool | None = None, available: bool | None = None) -> None:
@@ -249,22 +280,27 @@ def _wait_for_process(pid: int) -> None:
         handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
         if handle:
             try:
-                kernel.WaitForSingleObject(handle, 0xFFFFFFFF)
+                if kernel.WaitForSingleObject(handle, 30_000) != 0:
+                    raise RuntimeError("Прежний процесс приложения не завершился за 30 секунд.")
                 return
             finally:
                 kernel.CloseHandle(handle)
-    while True:
+        if ctypes.get_last_error() == 87:  # ERROR_INVALID_PARAMETER: PID no longer exists
+            return
+        raise ctypes.WinError(ctypes.get_last_error())
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
         try:
             os.kill(pid, 0)
         except OSError:
             return
         time.sleep(0.5)
+    raise RuntimeError("Прежний процесс приложения не завершился за 30 секунд.")
 
 
-def _apply_update(stage: Path, install_root: Path, parent_pid: int, launcher: Path) -> int:
+def _apply_update(stage: Path, install_root: Path, parent_pid: int, config_path: Path) -> int:
     stage = stage.resolve()
     install_root = install_root.resolve()
-    launcher = launcher.resolve()
     stage_package = stage / "src" / "mr_guard"
     stage_runner = stage / "runner"
     stage_manifest = stage / "build-info.json"
@@ -272,11 +308,25 @@ def _apply_update(stage: Path, install_root: Path, parent_pid: int, launcher: Pa
     live_runner = install_root / "runner"
     live_manifest = install_root / "build-info.json"
     backup_root = install_root.parent / f".{install_root.name}.backup-{uuid.uuid4().hex}"
-    backup_root.mkdir(parents=True, exist_ok=False)
     paths = ((live_package, backup_root / "mr_guard"), (live_runner, backup_root / "runner"), (live_manifest, backup_root / "build-info.json"))
     moved_old: list[tuple[Path, Path]] = []
     moved_new: list[tuple[Path, Path]] = []
     log_path = install_root.parent / "AxiomaMRGuard-update.log"
+    ready_file = stage / "gui-ready"
+    restarted: subprocess.Popen | None = None
+    parent_exited = False
+
+    def launch(*extra: str) -> subprocess.Popen:
+        pythonw = install_root / "venv" / "Scripts" / "pythonw.exe"
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(install_root)
+        env["PYTHONIOENCODING"] = "utf-8"
+        with log_path.open("a", encoding="utf-8") as stream:
+            return subprocess.Popen(
+                [str(pythonw), "-m", "mr_guard.qt_gui", "--config", str(config_path), *extra],
+                cwd=install_root, env=env, stdin=subprocess.DEVNULL,
+                stdout=stream, stderr=subprocess.STDOUT,
+            )
 
     def log(message: str) -> None:
         with log_path.open("a", encoding="utf-8") as stream:
@@ -284,15 +334,10 @@ def _apply_update(stage: Path, install_root: Path, parent_pid: int, launcher: Pa
 
     try:
         _wait_for_process(parent_pid)
+        parent_exited = True
         if not stage_package.is_dir() or not stage_runner.is_dir() or not stage_manifest.is_file():
             raise RuntimeError("Временная копия Git неполная; установленные файлы оставлены без изменений.")
-        venv_python = install_root / "venv" / "Scripts" / "python.exe"
-        dependencies = subprocess.run(
-            [str(venv_python), "-m", "pip", "install", "--upgrade", "--no-build-isolation", "--disable-pip-version-check", str(stage)],
-            cwd=str(stage), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, check=False,
-        )
-        if dependencies.returncode:
-            raise RuntimeError("Установка Python-зависимостей не прошла; прежний код сохранён.\n" + (dependencies.stderr or dependencies.stdout)[-5000:])
+        backup_root.mkdir(parents=True, exist_ok=False)
         for live_path, backup_path in paths:
             if live_path.exists():
                 os.replace(live_path, backup_path)
@@ -300,38 +345,47 @@ def _apply_update(stage: Path, install_root: Path, parent_pid: int, launcher: Pa
         for source, target in ((stage_package, live_package), (stage_runner, live_runner), (stage_manifest, live_manifest)):
             os.replace(source, target)
             moved_new.append((target, source))
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-        restarted = subprocess.Popen(["cmd.exe", "/c", str(launcher)], cwd=str(install_root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
-        for _ in range(20):
+        restarted = launch("--update-ready-file", str(ready_file))
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
             if restarted.poll() is not None:
                 raise RuntimeError(f"Обновлённое приложение завершилось сразу после запуска (код {restarted.returncode}). Предыдущая версия будет восстановлена.")
+            if ready_file.is_file():
+                break
             time.sleep(0.25)
+        else:
+            raise RuntimeError("Окно обновлённого приложения не загрузилось за 30 секунд.")
         log("Update files installed; application restarted.")
-        shutil.rmtree(backup_root, ignore_errors=True)
-        shutil.rmtree(stage, ignore_errors=True)
+        _remove_update_dir(backup_root)
+        _remove_update_dir(stage)
         return 0
     except Exception as error:
         log(f"Update failed: {type(error).__name__}: {error}")
-        for live_path, _source in reversed(moved_new):
-            if live_path.is_dir():
-                shutil.rmtree(live_path, ignore_errors=True)
-            elif live_path.exists():
-                live_path.unlink(missing_ok=True)
-        for live_path, backup_path in reversed(moved_old):
-            if backup_path.exists():
+        try:
+            if restarted is not None and restarted.poll() is None:
+                restarted.kill()
+                restarted.wait(timeout=10)
+            for live_path, source in reversed(moved_new):
+                os.replace(live_path, source)
+            for live_path, backup_path in reversed(moved_old):
                 os.replace(backup_path, live_path)
-        _show_update_error(str(error), log_path)
-        if launcher.is_file():
+        except (OSError, subprocess.SubprocessError) as rollback_error:
+            log(f"Rollback failed: {rollback_error}")
+            _show_update_error(f"{error}\nОшибка восстановления: {rollback_error}\nРезервная копия: {backup_root}", log_path)
+            return 1
+        _remove_update_dir(backup_root)
+        _remove_update_dir(stage)
+        if parent_exited:
             try:
-                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-                subprocess.Popen(["cmd.exe", "/c", str(launcher)], cwd=str(install_root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+                launch()
             except OSError as restart_error:
                 log(f"Could not restart previous build: {restart_error}")
+        _show_update_error(str(error), log_path)
         return 1
 
 
 def _show_update_error(message: str, log_path: Path) -> None:
-    text = f"Axioma MR Guard не удалось обновить. Предыдущая версия восстановлена.\n\nПричина: {message}\n\nЖурнал: {log_path}"
+    text = f"Axioma MR Guard не удалось обновить.\n\nПричина: {message}\n\nЖурнал: {log_path}"
     if os.name == "nt":
         ctypes.windll.user32.MessageBoxW(None, text, "Ошибка обновления Axioma MR Guard", 0x10)
     else:
@@ -340,9 +394,13 @@ def _show_update_error(message: str, log_path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--apply", nargs=4, metavar=("STAGE", "INSTALL_ROOT", "PARENT_PID", "LAUNCHER"))
+    parser.add_argument("--apply", nargs=4, metavar=("STAGE", "INSTALL_ROOT", "PARENT_PID", "CONFIG"))
     args = parser.parse_args()
     if not args.apply:
         parser.error("The updater helper requires --apply")
-    stage, install_root, parent_pid, launcher = args.apply
-    raise SystemExit(_apply_update(Path(stage), Path(install_root), int(parent_pid), Path(launcher)))
+    stage, install_root, parent_pid, config_path = args.apply
+    raise SystemExit(_apply_update(Path(stage), Path(install_root), int(parent_pid), Path(config_path)))
+
+
+if __name__ == "__main__":
+    main()
