@@ -3298,7 +3298,7 @@ class MrGuardWindow:
                     release_number = afl_client.target_release_for_merged_mr(
                         linked_afl_iid, config.tracker.release_label_pattern
                     )
-                messages, status_failures = apply_manual_tracker_fields(
+                messages, failures, status_failures = apply_manual_tracker_fields(
                     config.tracker, task_keys, atp, afl_is_merged, target_status, release_number
                 )
                 if status_failures:
@@ -3332,7 +3332,7 @@ class MrGuardWindow:
                     f"Метки MR Аксиомы заменены: {', '.join(applied_labels)}.\n"
                     + (f"Целевой релиз по Git-тегам dev: {release_number}.\n" if afl_is_merged
                        else "Релиз не менялся: связанный МР АФЛ ещё не смержен.\n")
-                    + "\n".join(messages)
+                    + "\n".join((*messages, *failures))
                 )
                 self.events.put(("tracker_fields_result", {"messages": (note,)}))
             except Exception as error:

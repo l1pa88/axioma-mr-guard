@@ -11,6 +11,7 @@ import urllib.request
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from .config import ServiceConfig, get_project_token, load_config
+from .yandex_tracker import YandexTrackerClient, tracker_error_hint
 
 BSL_VERSION = "1.1.0-rc.9"
 BSL_SHA256 = "9d93da9964cc2e17eb1c790512666e1684ba12a396f1aac6b7fc3ec7ec25f227"
@@ -32,6 +33,7 @@ class StartupEnvironment(QObject):
         self._repair_step = ""
         self._summary = "Проверяю окружение…"
         self._details = ""
+        self._tracker_check = ""
         self._missing_secrets: list[str] = []
         self._missing_settings: list[dict[str, str]] = []
         self._issues: list[str] = []
@@ -72,6 +74,10 @@ class StartupEnvironment(QObject):
     def details(self) -> str:
         return self._details
 
+    @Property(str, notify=changed)
+    def trackerCheck(self) -> str:
+        return self._tracker_check
+
     @Property("QVariantList", notify=changed)
     def missingSecrets(self) -> list[str]:
         return list(self._missing_secrets)
@@ -86,6 +92,7 @@ class StartupEnvironment(QObject):
             return
         self._checking = True
         self._summary = "Проверяю Python, Git, PowerShell, Java, раннер и настройки…"
+        self._tracker_check = "Проверяю доступ к Yandex Tracker…"
         self.changed.emit()
         threading.Thread(target=self._check_worker_safe, daemon=True, name="mr-guard-startup-check").start()
 
@@ -181,6 +188,7 @@ class StartupEnvironment(QObject):
             self._issues = [f"Проверка окружения завершилась ошибкой: {type(error).__name__}: {error}"]
             self._summary = "Проверка окружения не завершилась"
             self._details = self._issues[0]
+            self._tracker_check = "Проверка доступа не завершилась."
             self.changed.emit()
             self.checked.emit()
 
@@ -214,12 +222,27 @@ class StartupEnvironment(QObject):
             if (checks.get("sonar_gate") or checks.get("sonar_issues")) and not self._has_user_value("SONARQUBE_API_TOKEN"):
                 missing_secrets.append("SONARQUBE_API_TOKEN")
                 issues.append("Включены проверки SonarQube, но SONARQUBE_API_TOKEN не задан.")
-            if config.tracker and (checks.get("tracker") or config.tracker.auto_set_atp or config.tracker.auto_set_release):
-                if not self._has_user_value(config.tracker.token_env):
-                    missing_secrets.append(config.tracker.token_env)
-                    issues.append(f"Включена интеграция Yandex Tracker, но не задан {config.tracker.token_env}.")
-                if not config.tracker.organization_id:
-                    issues.append("Для Yandex Tracker не задан organization_id в config.toml.")
+        tracker = config.tracker if config else None
+        tracker_check = "Интеграция не настроена. Для работы со статусом 7 заполните вкладки «Yandex Tracker» и «Токены»."
+        if tracker:
+            missing = []
+            if not os.environ.get(tracker.token_env, "").strip():
+                missing.append(f"OAuth-токен {tracker.token_env} во вкладке «Токены»")
+                if tracker.token_env in SECRET_NAMES:
+                    missing_secrets.append(tracker.token_env)
+            if not tracker.organization_id.strip():
+                missing.append("ID организации во вкладке «Yandex Tracker»")
+            if missing:
+                tracker_check = f"Укажите {', '.join(missing)}."
+            else:
+                try:
+                    YandexTrackerClient(tracker, timeout_seconds=5).check_access()
+                except Exception as error:
+                    tracker_check = f"{error}. {tracker_error_hint(error, tracker.token_env)}"
+                else:
+                    tracker_check = "Доступ к API подтверждён. Права на изменение задач проверяются при выполнении команды."
+        elif config is None:
+            tracker_check = "Сначала исправьте конфигурацию приложения."
 
         for label, executable in (("Git для обновлений", self._find_git()), ("PowerShell 7 для ревью", self._find_pwsh()), ("Java 21+ для BSL LS", self._find_java21())):
             if not executable:
@@ -277,6 +300,7 @@ class StartupEnvironment(QObject):
         self._missing_secrets = list(dict.fromkeys(missing_secrets))
         self._missing_settings = missing_settings
         self._issues = issues
+        self._tracker_check = tracker_check
         self._repair_available = self._runtime_installer_path() is not None
         self._checking = False
         self._summary = "Окружение готово" if not issues else f"Нужно настроить: {len(issues)} пункт(а/ов)"

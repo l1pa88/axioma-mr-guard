@@ -212,7 +212,7 @@ ApplicationWindow {
         id: axiomaContextMenu
         MenuItem { text: "Скопировать ссылку на MR"; onTriggered: backend.copyMrLink("axioma", window.contextAxiomaUrl) }
         MenuItem { text: "Открыть все задачи в Yandex Tracker"; onTriggered: backend.openTrackerTasks(window.contextAxiomaIid) }
-        MenuItem { text: "Обновить метки MR (статус 7)"; onTriggered: backend.updateMrTrackerMetadata(window.contextAxiomaIid) }
+        MenuItem { text: "Обновить метки MR (статус 7)"; enabled: !backend.status7Progress; onTriggered: backend.updateMrTrackerMetadata(window.contextAxiomaIid, window.contextAxiomaUrl) }
         MenuSeparator {}
         MenuItem {
             text: "Запустить ревью"
@@ -592,8 +592,8 @@ ApplicationWindow {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        Label { Layout.fillWidth: true; text: backend.detail; color: backend.status === "Есть ошибки" ? "#a23b43" : "#738096"; elide: Text.ElideRight; ToolTip.visible: detailMouse.containsMouse; ToolTip.text: backend.detail; MouseArea { id: detailMouse; anchors.fill: parent; hoverEnabled: true } }
-                        Button { text: "Открыть MR"; enabled: mrList.currentIndex >= 0; onClicked: { const item = mrModel.row(mrList.currentIndex); if (item) backend.openUrl(item.url) } }
+                        Label { Layout.fillWidth: true; text: backend.status7Progress || backend.detail; color: backend.status === "Есть ошибки" ? "#a23b43" : "#738096"; elide: Text.ElideRight; ToolTip.visible: detailMouse.containsMouse; ToolTip.text: text; MouseArea { id: detailMouse; anchors.fill: parent; hoverEnabled: true } }
+                        Button { text: "Открыть MR"; enabled: mrList.currentIndex >= 0; onClicked: backend.openMr("axioma", mrList.currentIndex) }
                         Button {
                             text: backend.runnerReviewRunning ? (backend.runnerCancelRequested ? "Останавливаю…" : "Прервать ревью") : "Ревью выбранного"
                             enabled: backend.runnerReviewRunning ? !backend.runnerCancelRequested : (mrList.currentIndex >= 0 && !backend.runnerRunning)
@@ -602,10 +602,10 @@ ApplicationWindow {
                                 if (backend.runnerReviewRunning) {
                                     backend.cancelReview()
                                 } else {
-                                    const item = mrModel.row(mrList.currentIndex)
-                                    if (item) {
+                                    const item = backend.reviewTarget(mrList.currentIndex)
+                                    if (item.url) {
                                         window.selectedUrl = item.url
-                                        window.selectedTitle = item.iid + " · " + item.title
+                                        window.selectedTitle = item.title
                                         reviewConfirm.open()
                                     }
                                 }
@@ -726,7 +726,7 @@ ApplicationWindow {
                     RowLayout {
                         Layout.fillWidth: true
                         Label { Layout.fillWidth: true; text: aflList.currentIndex >= 0 ? "Двойной щелчок открывает MR АФЛ" : "MR Аксиомы и АФЛ показаны раздельно"; color: "#738096"; elide: Text.ElideRight }
-                        Button { text: "Открыть MR АФЛ"; enabled: aflList.currentIndex >= 0; onClicked: { const item = aflModel.row(aflList.currentIndex); if (item) backend.openUrl(item.url) } }
+                        Button { text: "Открыть MR АФЛ"; enabled: aflList.currentIndex >= 0; onClicked: backend.openMr("afl", aflList.currentIndex) }
                     }
                 }
             }
@@ -1098,6 +1098,17 @@ ApplicationWindow {
                     width: parent.width
                     spacing: 8
                     Label { Layout.fillWidth: true; text: environmentManager.details; wrapMode: Text.WordWrap; color: "#344258" }
+                    Label { text: "Yandex Tracker · необязательное подключение"; font.bold: true }
+                    Label { Layout.fillWidth: true; text: environmentManager.trackerCheck; textFormat: Text.PlainText; wrapMode: Text.WordWrap }
+                    Button {
+                        text: "Настройки Yandex Tracker"
+                        onClicked: {
+                            environmentDialog.close()
+                            window.settingsValues = backend.loadSettings()
+                            settingsTabs.currentIndex = 1
+                            settingsDialog.open()
+                        }
+                    }
                     Repeater {
                         model: environmentManager.missingSettings
                         delegate: RowLayout {
@@ -1431,6 +1442,35 @@ ApplicationWindow {
                     onClicked: { publishNotesDialog.close(); backend.publishRunnerNotes() }
                 }
             }
+        }
+    }
+
+    Dialog {
+        id: actionResultDialog
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(window.width - 40, 740)
+        height: Math.min(window.height - 60, 430)
+        standardButtons: Dialog.Ok
+        contentItem: ScrollView {
+            TextArea {
+                id: actionResultText
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                font.pixelSize: 14
+            }
+        }
+    }
+
+    Connections {
+        target: backend
+        function onActionResult(title, detail) {
+            actionResultDialog.title = title
+            actionResultText.text = detail
+            actionResultText.cursorPosition = 0
+            actionResultDialog.open()
         }
     }
 

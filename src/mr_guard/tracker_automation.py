@@ -5,7 +5,7 @@ from typing import Any
 
 from .config import TrackerConfig
 from .gitlab import GitLabClient
-from .yandex_tracker import YandexTrackerClient
+from .yandex_tracker import YandexTrackerClient, tracker_error_hint
 
 
 _AFLT_KEY = re.compile(r"\bAFLT-(\d+)\b", re.IGNORECASE)
@@ -94,7 +94,7 @@ def apply_manual_tracker_fields(
     afl_is_merged: bool,
     target_status: str,
     release_number: int | None,
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Manually set ATP/status and the release selected from AFL dev Git tags."""
     if not atp:
         raise ValueError("Не удалось определить АТП из связанной ветки АФЛ")
@@ -105,7 +105,11 @@ def apply_manual_tracker_fields(
         desired[config.release_field_id] = release_number
 
     client = YandexTrackerClient(config)
-    related_keys = client.related_issue_keys(tuple(dict.fromkeys(key.upper() for key in task_keys)))
+    try:
+        related_keys = client.related_issue_keys(task_keys, strict=True)
+    except RuntimeError as error:
+        hint = tracker_error_hint(error.__cause__ or error, config.token_env)
+        raise RuntimeError(f"{error}\n{hint}") from error
     if not related_keys:
         raise RuntimeError("Не найдены связанные задачи в Yandex Tracker")
     summaries: list[str] = []
@@ -126,7 +130,7 @@ def apply_manual_tracker_fields(
                 else f"{issue_key}: значения АТП/релиза уже актуальны"
             )
         except Exception as error:
-            failures.append(f"{issue_key}, поля: {error}")
+            failures.append(f"{issue_key}, поля: {error}. {tracker_error_hint(error, config.token_env)}")
         try:
             changed_status = client.set_issue_status(issue_key, target_status)
             issue_messages.append(
@@ -134,9 +138,7 @@ def apply_manual_tracker_fields(
                 else f"{issue_key}: статус уже «{target_status}»"
             )
         except Exception as error:
-            failures.append(f"{issue_key}, статус: {error}")
+            failures.append(f"{issue_key}, статус: {error}. {tracker_error_hint(error, config.token_env)}")
             status_failures.append(issue_key)
         summaries.extend(issue_messages)
-    if failures:
-        summaries.extend(f"Ошибка: {failure}" for failure in failures)
-    return tuple(summaries), tuple(dict.fromkeys(status_failures))
+    return tuple(summaries), tuple(failures), tuple(status_failures)

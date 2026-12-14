@@ -383,6 +383,8 @@ class PollingService:
             category=self._category(project, mr),
             gitlab_state=mr.state,
             project_id=mr.project_id,
+            configured_project_id=project.project_id,
+            configured_project_url=project.base_url,
             iid=mr.iid,
             sha=mr.sha,
             source_branch=mr.source_branch,

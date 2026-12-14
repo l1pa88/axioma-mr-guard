@@ -260,7 +260,6 @@ class MergeRequestModel(QAbstractListModel):
             )
         self.filtersChanged.emit()
 
-    @Slot(int, result="QVariant")
     def row(self, index: int) -> dict[str, Any] | None:
         visible = self._visible_rows()
         return visible[index] if 0 <= index < len(visible) else None
@@ -437,6 +436,8 @@ class MrGuardBridge(QObject):
     selectionChanged = Signal()
     eventSignal = Signal(str, object)
     settingsChanged = Signal()
+    actionResult = Signal(str, str)
+    status7ProgressChanged = Signal()
 
     def __init__(self, config_path: Path) -> None:
         super().__init__()
@@ -448,6 +449,7 @@ class MrGuardBridge(QObject):
         self.wake_event = threading.Event()
         self.worker: threading.Thread | None = None
         self.config: ServiceConfig | None = None
+        self._status7_progress = ""
         self._status = "Остановлен"
         self._detail = "Нажмите «Обновить», чтобы загрузить список MR."
         self._last_cycle_errors: list[str] = []
@@ -882,10 +884,33 @@ class MrGuardBridge(QObject):
         except Exception as error:
             self._set_status("Настройки не сохранены", str(error))
 
+    @staticmethod
+    def _open_web_url(url: str) -> None:
+        target = QUrl(url.strip(), QUrl.ParsingMode.StrictMode)
+        if not target.isValid() or target.scheme() not in ("http", "https") or not target.host():
+            raise ValueError("У строки нет корректной ссылки HTTP или HTTPS.")
+        if os.name == "nt":
+            os.startfile(target.toString(QUrl.ComponentFormattingOption.FullyEncoded))
+        elif not QDesktopServices.openUrl(target):
+            raise OSError("Система не открыла ссылку в браузере.")
+
     @Slot(str)
     def openUrl(self, url: str) -> None:
-        if url:
-            QDesktopServices.openUrl(QUrl(url))
+        try:
+            self._open_web_url(url)
+        except (ValueError, OSError) as error:
+            self.actionResult.emit("Не удалось открыть ссылку", f"{error}\nПроверьте браузер по умолчанию.\n{url}")
+
+    @Slot(str, int)
+    def openMr(self, side: str, index: int) -> None:
+        model = self.afl_model if side == "afl" else self.model
+        row = model.row(index)
+        self.openUrl(str(row.get("url", "")) if row else "")
+
+    @Slot(int, result="QVariantMap")
+    def reviewTarget(self, index: int) -> dict[str, str]:
+        row = self.model.row(index)
+        return {"url": str(row["url"]), "title": f"{row['iid']} · {row['title']}"} if row else {}
 
     @Slot(str, str)
     def copyMrLink(self, side: str, url: str) -> None:
@@ -936,114 +961,141 @@ class MrGuardBridge(QObject):
 
         threading.Thread(target=resolve, daemon=True, name="mr-guard-context-tracker-open").start()
 
-    @Slot(str)
-    def updateMrTrackerMetadata(self, iid: str) -> None:
+    @Property(str, notify=status7ProgressChanged)
+    def status7Progress(self) -> str:
+        return self._status7_progress
+
+    def _set_status7_progress(self, text: str) -> None:
+        self._status7_progress = text
+        self.status7ProgressChanged.emit()
+
+    @Slot(str, str)
+    def updateMrTrackerMetadata(self, iid: str, url: str) -> None:
+        if self._status7_progress:
+            return
+
+        def reject(message: str) -> None:
+            self.actionResult.emit(f"Статус 7 · MR {iid}", message)
+
         try:
             config = self._get_active_config()
         except Exception as error:
-            self._set_status("Ошибка конфигурации", str(error))
+            reject(f"Ошибка загрузки настроек: {error}")
             return
-        mr = self._primary_merge_request(iid)
-        if not config or not mr:
+        mr = next((row for row in self._primary if row.get("iid") == iid and row.get("url") == url), None)
+        if mr is None or config is None:
+            reject("Выбранный MR недоступен. Обновите список и повторите команду.")
             return
         source_project = next(
-            (project for project in config.projects if project.project_id == str(mr.get("stateKey", ""))),
+            (project for project in config.projects
+             if project.project_id == mr.get("configuredProjectId", mr.get("stateKey"))
+             and project.base_url == mr.get("configuredProjectUrl", project.base_url)),
             None,
         )
         if source_project is None:
-            self._set_status("GitLab: ошибка", "Не найдена конфигурация проекта выбранного MR.")
+            reject("Не найдена конфигурация проекта выбранного MR. Сверьте ID в настройках GitLab.")
             return
         labels = tuple(value.strip() for value in str(mr.get("labels", "")).split(",") if value.strip())
         is_extension = source_project.extension_label in labels
-        if is_extension:
-            def update_extension() -> None:
-                try:
-                    client = GitLabClient(source_project, get_project_token(source_project), timeout_seconds=8, max_attempts=1)
-                    transfer_label = client.find_status_label(7)
-                    labels_to_apply = tuple(dict.fromkeys((transfer_label, source_project.extension_label)))
-                    applied = client.replace_merge_request_labels(int(str(mr["iid"]).lstrip("!")), labels_to_apply)
-                    self.events.put(("context_action_success", {"message": f"Метки MR !{str(mr['iid']).lstrip('!')} обновлены: {', '.join(applied)}. Tracker не изменялся для MR с меткой расширения."}))
-                except Exception as error:
-                    self.events.put(("context_action_error", {"error": str(error)}))
+        tracker = config.tracker
+        afl = config.linked_gitlab
+        tasks: tuple[str, ...] = ()
+        atp = ""
+        merged = False
+        linked_mrs: dict[int, dict[str, Any]] = {}
+        if not is_extension:
+            if tracker is None or not tracker.organization_id.strip() or not os.environ.get(tracker.token_env, "").strip():
+                reject("Для обновления задач откройте «Настройки → Yandex Tracker» и заполните ID и заголовок организации. Проверьте OAuth-токен во вкладке «Токены». Доступ можно проверить в окне «Среда».")
+                return
+            if afl is None:
+                reject("Связь с АФЛ не настроена. Проверьте подключение АФЛ во вкладке «GitLab и правила».")
+                return
+            branch = str(mr.get("branch", ""))
+            tasks = tuple(sorted(self._aflt_references(branch)))
+            if not tasks:
+                reject(f"В имени исходной ветки нет ключа AFLT-… . Ветка: {branch}")
+                return
+            linked_mrs = {
+                int(str(row.get("iid", "")).lstrip("!")): row
+                for row in mr.get("linkedRows", ())
+                if row.get("branch") and str(row.get("iid", "")).lstrip("!").isdigit()
+            }
+            if not linked_mrs:
+                reject(f"Нет связанной ветки в АФЛ. Задачи из ветки Аксиомы: {', '.join(tasks)}. Проверьте связь MR в таблице после обновления.")
+                return
+            branches = {str(row["branch"]) for row in linked_mrs.values()}
+            atp_values = {
+                match.group(1).lower()
+                for branch in branches
+                if (match := re.search(r"(?:^|/)feature/(kaz-\d+)(?:[_-]|$)", branch, re.IGNORECASE))
+            }
+            if len(atp_values) != 1:
+                reject(f"Нужен один код АТП вида kaz-<номер>. Связанные ветки АФЛ: {', '.join(sorted(branches))}.")
+                return
+            atp = next(iter(atp_values))
+            states = {str(row.get("state", "")).lower() for row in linked_mrs.values()}
+            if states not in ({"opened"}, {"merged"}) or (states == {"merged"} and len(linked_mrs) != 1):
+                found = ", ".join(f"!{number} · {row['state']}" for number, row in linked_mrs.items())
+                reject(f"Для определения статуса и релиза нужны открытые MR АФЛ или один смерженный MR. Найдено: {found}.")
+                return
+            merged = states == {"merged"}
+            if not tracker.atp_field_id.strip() or (merged and not tracker.release_field_id.strip()):
+                reject("Во вкладке «Yandex Tracker» проверьте ID поля АТП и поля релиза.")
+                return
 
-            threading.Thread(target=update_extension, daemon=True, name="mr-guard-context-extension-labels").start()
-            return
-
-        if not config.tracker:
-            self._set_status("Требуется настройка Tracker", "Для обычного MR сначала настройте подключение Tracker.")
-            return
-        if not config.linked_gitlab:
-            self._set_status("Связь с АФЛ не настроена", "Невозможно определить АТП и состояние связанного MR.")
-            return
-        task_keys = tuple(sorted(self._aflt_references(mr.get("branch", ""))))
-        if not task_keys:
-            self._set_status("Задача не найдена", "В имени ветки MR Аксиомы нет ключа AFLT-… .")
-            return
-
-        linked_mrs = {
-            int(str(row.get("iid", "")).lstrip("!")): row
-            for row in mr.get("linkedRows", ())
-            if row.get("branch") and str(row.get("iid", "")).lstrip("!").isdigit()
-        }
-        if not linked_mrs:
-            self._set_status("Связь с АФЛ не найдена", "Нет связанной ветки в АФЛ.")
-            return
-        branches = {str(row.get("branch", "")) for row in linked_mrs.values()}
-        atp_values = {
-            match.group(1).lower()
-            for branch in branches
-            if (match := re.search(r"(?:^|/)feature/(kaz-\d+)(?:[_-]|$)", branch, re.IGNORECASE))
-        }
-        if len(atp_values) != 1:
-            message = "В связанной ветке АФЛ не найден код АТП вида kaz-<номер>." if not atp_values else "В связанных ветках АФЛ найдены разные коды АТП; задачи не изменены."
-            self._set_status("АТП не определён", message)
-            return
-        states = {str(row.get("state", "")).lower() for row in linked_mrs.values()}
-        if "merged" in states and any(state != "merged" for state in states):
-            self._set_status("Состояния MR различаются", "Связанные MR АФЛ имеют разные состояния; задачи Tracker не изменены.")
-            return
-        afl_is_merged = states == {"merged"}
-        if afl_is_merged and len(linked_mrs) != 1:
-            self._set_status("Релиз не определён", "Для смерженного MR найдено несколько веток АФЛ.")
-            return
-        atp = next(iter(atp_values))
-        target_status = "Готово к релизу" if afl_is_merged else "Открыт MR"
-        branches_text = ", ".join(sorted(branches))
-        afl_iid = next(iter(linked_mrs)) if afl_is_merged else None
+        target_status = "Готово к релизу" if merged else "Открыт MR"
+        self._set_status7_progress(f"MR {iid} · проверяю метку статуса 7 в GitLab Аксиомы…")
 
         def update() -> None:
-            try:
-                axioma_client = GitLabClient(source_project, get_project_token(source_project), timeout_seconds=8, max_attempts=1)
-                transfer_label = axioma_client.find_status_label(7)
-                release_number = None
-                if afl_is_merged:
-                    afl_client = GitLabClient(config.linked_gitlab, get_project_token(config.linked_gitlab))
-                    assert afl_iid is not None
-                    release_number = afl_client.target_release_for_merged_mr(afl_iid, config.tracker.release_label_pattern)
-                messages, failures = apply_manual_tracker_fields(
-                    config.tracker, task_keys, atp, afl_is_merged, target_status, release_number
-                )
-                if failures:
-                    self.events.put(("context_tracker_status_manual", {"keys": failures, "target_status": target_status}))
-                try:
-                    apply_labels = [transfer_label]
-                    if source_project.extension_label in labels and source_project.extension_label != transfer_label:
-                        apply_labels.append(source_project.extension_label)
-                    applied = axioma_client.replace_merge_request_labels(int(str(mr["iid"]).lstrip("!")), tuple(apply_labels))
-                except Exception as error:
-                    self.events.put(("context_action_error", {"error": f"Поля Tracker обновлены, но метки MR не удалось заменить на статус 7: {error}"}))
-                    return
-                note = (
-                    f"Ветка АФЛ: {branches_text}; АТП: {atp}; статус Tracker: {target_status}. "
-                    f"Метки MR: {', '.join(applied)}. "
-                    + (f"Целевой релиз: {release_number}. " if afl_is_merged else "Релиз не менялся — MR АФЛ ещё не смержен. ")
-                    + " ".join(messages)
-                )
-                self.events.put(("context_action_success", {"message": note}))
-            except Exception as error:
-                self.events.put(("context_action_error", {"error": str(error)}))
+            report: list[str] = []
+            status_failures: tuple[str, ...] = ()
+            failures: tuple[str, ...] = ()
 
-        threading.Thread(target=update, daemon=True, name="mr-guard-context-tracker-update").start()
+            def progress(step: str) -> str:
+                self.events.put(("status7_progress", {"text": f"MR {iid} · {step}…"}))
+                return step
+
+            step = "Поиск метки статуса 7 в GitLab Аксиомы"
+            try:
+                axioma = GitLabClient(source_project, get_project_token(source_project), timeout_seconds=8, max_attempts=1)
+                transfer_label = axioma.find_status_label(7)
+                labels_to_apply = (transfer_label,)
+                if is_extension:
+                    labels_to_apply = tuple(dict.fromkeys((transfer_label, source_project.extension_label)))
+                    report.append("MR с меткой расширения. Обновляются только метки GitLab.")
+                else:
+                    assert tracker is not None and afl is not None
+                    report.append(f"Задачи из ветки Аксиомы: {', '.join(tasks)}")
+                    report.extend(f"АФЛ !{number} · {row['branch']} · {row['state']}" for number, row in linked_mrs.items())
+                    report.append(f"АТП: {atp}. Целевой статус Tracker: «{target_status}».")
+                    release = None
+                    if merged:
+                        step = progress("Определение релиза по Git-тегам dev АФЛ")
+                        afl_client = GitLabClient(afl, get_project_token(afl), timeout_seconds=8, max_attempts=1)
+                        release = afl_client.target_release_for_merged_mr(next(iter(linked_mrs)), tracker.release_label_pattern)
+                        report.append(f"Целевой релиз: {release}")
+                    else:
+                        report.append("Релиз не меняется: MR АФЛ открыт.")
+                    step = progress("Обновление полей и статусов в Yandex Tracker")
+                    messages, failures, status_failures = apply_manual_tracker_fields(tracker, tasks, atp, merged, target_status, release)
+                    report.extend(messages)
+                    report.extend(f"Ошибка: {failure}" for failure in failures)
+                step = progress("Запись меток MR в GitLab Аксиомы")
+                applied = axioma.replace_merge_request_labels(int(iid.lstrip("!")), labels_to_apply)
+                report.append(f"Метки MR обновлены: {', '.join(applied)}.")
+                result = "Выполнено с ошибками в Tracker" if failures else "Готово"
+            except Exception as error:
+                result = "Ошибка"
+                report.append(f"{step}: {error}")
+                if step == "Запись меток MR в GitLab Аксиомы":
+                    report.append("Проверьте метки MR в GitLab и права записи: для этой операции нужен токен Аксиомы с доступом api.")
+                if step.startswith("Поиск метки"):
+                    report.append("Проверьте подключение к GitLab Аксиомы и наличие единственной проектной метки статуса 7.")
+            self.events.put(("status7_result", {
+                "title": f"Статус 7 · MR {iid} · {result}", "report": report, "manual_keys": status_failures,
+            }))
+
+        threading.Thread(target=update, daemon=True, name="mr-guard-status7").start()
 
     @Slot(str, str)
     def runReview(self, url: str, title: str) -> None:
@@ -1456,16 +1508,21 @@ class MrGuardBridge(QObject):
                     self._set_status("Задачи открыты", ", ".join(keys))
                 else:
                     self._set_status("Задачи не найдены", "Tracker не вернул связанные задачи.")
-            elif name == "context_tracker_status_manual":
-                keys = tuple(str(key) for key in payload.get("keys", ()))
-                for key in keys:
-                    QDesktopServices.openUrl(QUrl(f"https://tracker.yandex.ru/{key}"))
-                self._set_status(
-                    "Требуется смена статуса в Tracker",
-                    f"Не удалось перевести в «{payload.get('target_status', '')}»: {', '.join(keys)}. Карточки открыты для ручной правки.",
-                )
-            elif name == "context_action_success":
-                self._set_status("Действие выполнено", str(payload.get("message", "")))
+            elif name == "status7_progress":
+                self._set_status7_progress(payload["text"])
+            elif name == "status7_result":
+                self._set_status7_progress("")
+                report = payload["report"]
+                for key in payload["manual_keys"]:
+                    try:
+                        self._open_web_url(f"https://tracker.yandex.ru/{key}")
+                    except (ValueError, OSError) as error:
+                        report.append(f"{key}: откройте карточку вручную. Браузер не открыл её: {error}")
+                    else:
+                        report.append(f"{key}: карточка открыта для ручной смены статуса.")
+                detail = "\n".join(report)
+                self._set_status(payload["title"], detail)
+                self.actionResult.emit(payload["title"], detail)
             elif name == "context_action_error":
                 self._set_status("Ошибка действия", str(payload.get("error", "Неизвестная ошибка")))
             elif name == "worker_stopped":
@@ -1484,6 +1541,9 @@ class MrGuardBridge(QObject):
             url=str(item.get("web_url", "")), state_key=str(item.get("project_id", "")),
             description=str(item.get("description", "")),
         )
+        row["configuredProjectId"] = str(item.get("configured_project_id", row["stateKey"]))
+        if "configured_project_url" in item:
+            row["configuredProjectUrl"] = item["configured_project_url"]
         row["status"] = str(item.get("status", "SKIP"))
         row["check"] = str(item.get("message", ""))
         row["labelStyles"] = self._label_style_items(item.get("label_styles", ()))

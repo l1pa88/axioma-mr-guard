@@ -12,6 +12,26 @@ from .config import TrackerConfig
 _AFLT_ISSUE_KEY = re.compile(r"^AFLT-(\d+)$", re.IGNORECASE)
 
 
+class TrackerHttpError(RuntimeError):
+    def __init__(self, status: int, detail: str) -> None:
+        self.status = status
+        super().__init__(f"Tracker API HTTP {status}: {detail}")
+
+
+def tracker_error_hint(error: Exception, token_env: str) -> str:
+    if isinstance(error, TrackerHttpError):
+        if error.status == 401:
+            return f"Обновите OAuth-токен {token_env} во вкладке «Токены»."
+        if error.status in (400, 403, 404):
+            return ("Сверьте ID и заголовок организации во вкладке «Yandex Tracker». "
+                    "Проверьте доступ владельца токена к организации и право на нужное действие в задаче.")
+        if error.status == 429 or error.status >= 500:
+            return "Повторите попытку позже."
+    if isinstance(error.__cause__, (urllib.error.URLError, TimeoutError)):
+        return "Проверьте доступ к api.tracker.yandex.net, VPN и настройки прокси."
+    return "Проверьте настройки подключения и права на действие в Yandex Tracker."
+
+
 class YandexTrackerClient:
     """Read Tracker issues and expose related task links through its v3 API."""
 
@@ -42,10 +62,15 @@ class YandexTrackerClient:
                 raw = response.read()
             return json.loads(raw.decode("utf-8")) if raw else {}
         except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", errors="replace")[:500]
-            raise RuntimeError(f"Tracker API HTTP {error.code}: {detail}") from error
+            detail = error.read().decode("utf-8", errors="replace").replace(token, "[скрыто]")[:500]
+            raise TrackerHttpError(error.code, detail) from error
         except (urllib.error.URLError, TimeoutError) as error:
             raise RuntimeError(f"Tracker API недоступен: {error}") from error
+
+    def check_access(self) -> None:
+        user = self._request("GET", "/v3/myself")
+        if not isinstance(user, dict) or not user.get("uid", user.get("id")):
+            raise RuntimeError("Tracker API вернул неожиданный ответ на проверку доступа")
 
     def get_issue(self, key: str, fields: tuple[str, ...] = ()) -> dict:
         encoded_key = urllib.parse.quote(key, safe="")
@@ -283,7 +308,7 @@ class YandexTrackerClient:
             details.append("связь заполнена" if relation_ok else "связь не заполнена")
         return status_ok and relation_ok, "; ".join(details)
 
-    def related_issue_keys(self, issue_keys: tuple[str, ...]) -> tuple[str, ...]:
+    def related_issue_keys(self, issue_keys: tuple[str, ...], *, strict: bool = False) -> tuple[str, ...]:
         """Include branch issues and their taskBranch references, without duplicates."""
         found: list[str] = []
         for value in issue_keys:
@@ -295,7 +320,9 @@ class YandexTrackerClient:
         for key in tuple(found):
             try:
                 issue = self.get_issue(key)
-            except Exception:
+            except Exception as error:
+                if strict:
+                    raise RuntimeError(f"Не удалось прочитать задачу {key}: {error}") from error
                 continue
             task_branch = issue.get(self.config.branch_task_field)
             candidates: list[str] = []
