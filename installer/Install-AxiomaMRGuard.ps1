@@ -13,12 +13,6 @@ function Write-Step([int]$Number, [string]$Title) {
     Write-Host "`n[$Number/5] $Title" -ForegroundColor Cyan
 }
 
-function Get-Sha256([string]$Path) {
-    $stream = [IO.File]::OpenRead($Path)
-    try { return ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream))).Replace('-', '') }
-    finally { $stream.Dispose() }
-}
-
 function Test-TcpEndpoint([string]$HostName, [int]$Port) {
     $client = [System.Net.Sockets.TcpClient]::new()
     try {
@@ -151,10 +145,6 @@ function Test-EdtCompanion([string]$HealthUrl, [string]$ProjectName) {
     } catch {
         return [pscustomobject]@{ ServiceAvailable = $false; ProjectLoaded = $false; Workspace = '' }
     }
-}
-
-function Get-BslServerDigest {
-    return '9d93da9964cc2e17eb1c790512666e1684ba12a396f1aac6b7fc3ec7ec25f227'
 }
 
 Write-Host 'Установка Axioma MR Guard' -ForegroundColor White
@@ -465,34 +455,10 @@ $runtimeManifest = Get-Content -LiteralPath $runtimeManifestPath -Raw | ConvertF
 $gitPath = [string]$runtimeManifest.git.path
 $pwshPath = [string]$runtimeManifest.powershell.path
 $javaPath = [string]$runtimeManifest.java.path
-$bslVersion = '1.1.0-rc.9'
-$bslJarPath = Join-Path (Join-Path $installRoot 'dependencies') "bsl-language-server-$bslVersion-exec.jar"
-
-$dependencyRoot = Join-Path $installRoot 'dependencies'
-New-Item -ItemType Directory -Force -Path $dependencyRoot | Out-Null
-$bslJarPath = Join-Path $dependencyRoot "bsl-language-server-$bslVersion-exec.jar"
-$expectedBslHash = Get-BslServerDigest
-$existingBslHash = if (Test-Path -LiteralPath $bslJarPath -PathType Leaf) {
-    (Get-Sha256 $bslJarPath).ToLowerInvariant()
-} else { '' }
-if ($existingBslHash -ne $expectedBslHash) {
-    Write-Host 'Загружаю BSL Language Server 1.1.0-rc.9 (около 130 МБ) с официального GitHub-релиза…' -ForegroundColor Yellow
-    $downloadPath = "$bslJarPath.download"
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $oldProgressPreference = $ProgressPreference
-    $ProgressPreference = 'Continue'
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/1c-syntax/bsl-language-server/releases/download/v1.1.0-rc.9/bsl-language-server-1.1.0-rc.9-exec.jar' -OutFile $downloadPath
-    } finally { $ProgressPreference = $oldProgressPreference }
-    $downloadHash = (Get-Sha256 $downloadPath).ToLowerInvariant()
-    if ($downloadHash -ne $expectedBslHash) {
-        [IO.File]::Delete($downloadPath)
-        throw 'SHA-256 BSL Language Server не совпал с опубликованным релизом.'
-    }
-    [IO.File]::Copy($downloadPath, $bslJarPath, $true)
-    [IO.File]::Delete($downloadPath)
+$bslJarPath = [string]$runtimeManifest.bsl_language_server.path
+if ([string]::IsNullOrWhiteSpace($bslJarPath) -or -not (Test-Path -LiteralPath $bslJarPath -PathType Leaf)) {
+    throw 'В локальном runtime отсутствует проверенный JAR BSL Language Server.'
 }
-Write-Host 'BSL Language Server проверен по SHA-256.' -ForegroundColor Green
 
 $template = Join-Path $sourceRoot 'config.example.toml'
 if (-not (Test-Path $template)) { throw 'В дистрибутиве отсутствует config.example.toml.' }

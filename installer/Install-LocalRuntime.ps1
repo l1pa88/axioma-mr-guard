@@ -111,11 +111,35 @@ if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
     & $uvExe venv --python $pythonExe $venvRoot
     if ($LASTEXITCODE -ne 0) { throw "Не удалось создать локальное окружение Python (код $LASTEXITCODE)." }
 }
-Write-Host 'Устанавливаю графический интерфейс Qt…'
-& $uvExe pip install --python $venvPython --reinstall --only-binary=:all: 'PySide6-Essentials==6.12.1'
-if ($LASTEXITCODE -ne 0) { throw "Не удалось установить закреплённый PySide6-Essentials (код $LASTEXITCODE)." }
-& $venvPython -c 'import PySide6.QtQuick, PySide6.QtQml'
-if ($LASTEXITCODE -ne 0) { throw 'Проверка Qt Quick завершилась ошибкой.' }
+$qtVersion = '6.12.1'
+function Test-LocalQt {
+    param([string]$Python, [string]$Version)
+
+    $probe = @'
+from importlib.metadata import version
+import sys
+
+try:
+    if any(version(package) != sys.argv[1] for package in ('PySide6-Essentials', 'shiboken6')):
+        sys.exit(1)
+    import PySide6.QtQuick
+    import PySide6.QtQml
+except Exception:
+    sys.exit(1)
+'@
+    & $Python -I -c $probe $Version
+    return ($LASTEXITCODE -eq 0)
+}
+
+Write-Host "Проверяю локальный графический интерфейс Qt $qtVersion…"
+if (Test-LocalQt -Python $venvPython -Version $qtVersion) {
+    Write-Host "Qt $qtVersion уже установлен и работает. Использую существующее окружение." -ForegroundColor Green
+} else {
+    Write-Host "Устанавливаю или восстанавливаю Qt $qtVersion…"
+    & $uvExe pip install --python $venvPython --reinstall --only-binary=:all: "PySide6-Essentials==$qtVersion"
+    if ($LASTEXITCODE -ne 0) { throw "Не удалось установить закреплённый PySide6-Essentials (код $LASTEXITCODE)." }
+    if (-not (Test-LocalQt -Python $venvPython -Version $qtVersion)) { throw 'Проверка Qt Quick завершилась ошибкой.' }
+}
 
 $bslVersion = '1.1.0-rc.9'
 $bslSha = '9d93da9964cc2e17eb1c790512666e1684ba12a396f1aac6b7fc3ec7ec25f227'
@@ -139,11 +163,12 @@ if ($bslActualHash -ine $bslSha) {
     }
     Copy-Item -LiteralPath $bslDownload -Destination $bslPath -Force
 }
+Write-Host "BSL Language Server $bslVersion проверен по SHA-256." -ForegroundColor Green
 
 $manifest = [ordered]@{
     uv = [ordered]@{ version = $uvVersion; path = $uvExe; sha256 = 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a' }
     python = [ordered]@{ version = $pythonVersion; path = $pythonExe; distribution = 'uv-managed CPython, install isolated under runtime/python' }
-    pyside6_essentials = [ordered]@{ version = '6.12.1' }
+    pyside6_essentials = [ordered]@{ version = $qtVersion }
     git = [ordered]@{ version = '2.56.1.2'; path = $gitExe; sha256 = 'e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28' }
     powershell = [ordered]@{ version = $pwshVersion; path = $pwshExe; sha256 = '6BE9B24D7675E053209E4C7A388F01524D95C8EB083523B45EE40523D91A463A' }
     java = [ordered]@{ version = $jdkVersion; path = $javaExe; sha256 = '206e1fff36e6651cf3317901f185b66e755b4a4cbac916260b3595444deb5452' }
