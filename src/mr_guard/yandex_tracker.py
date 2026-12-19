@@ -308,7 +308,7 @@ class YandexTrackerClient:
             details.append("связь заполнена" if relation_ok else "связь не заполнена")
         return status_ok and relation_ok, "; ".join(details)
 
-    def related_issue_keys(self, issue_keys: tuple[str, ...], *, strict: bool = False) -> tuple[str, ...]:
+    def related_issue_keys(self, issue_keys: tuple[str, ...]) -> tuple[str, ...]:
         """Include branch issues and their taskBranch references, without duplicates."""
         found: list[str] = []
         for value in issue_keys:
@@ -320,9 +320,7 @@ class YandexTrackerClient:
         for key in tuple(found):
             try:
                 issue = self.get_issue(key)
-            except Exception as error:
-                if strict:
-                    raise RuntimeError(f"Не удалось прочитать задачу {key}: {error}") from error
+            except Exception:
                 continue
             task_branch = issue.get(self.config.branch_task_field)
             candidates: list[str] = []

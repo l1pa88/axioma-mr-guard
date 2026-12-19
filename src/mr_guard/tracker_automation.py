@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .config import TrackerConfig
@@ -19,6 +20,24 @@ def _references(*values: Any) -> set[str]:
 def _kaz_atp(branch: str) -> str | None:
     match = _KAZ_BRANCH.search(branch)
     return f"kaz-{match.group(1)}" if match else None
+
+
+def tracker_status_for_afl(state: str, merged_at: str = "", *, now: datetime | None = None) -> str:
+    if state == "branch":
+        return "Подготовка релиза"
+    if state == "opened":
+        return "Открыт MR"
+    if state == "merged":
+        try:
+            merged = datetime.fromisoformat(merged_at.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise ValueError("GitLab не вернул корректную дату слияния MR АФЛ.") from error
+        if merged.tzinfo is None:
+            raise ValueError("В дате слияния MR АФЛ не указан часовой пояс.")
+        if (now or datetime.now(timezone.utc)) - merged > timedelta(days=7):
+            return "Ожидает подтверждения"
+        return "Готово к релизу"
+    raise ValueError(f"Неподдерживаемое состояние MR АФЛ: {state or 'неизвестно'}.")
 
 
 def apply_tracker_automation(
@@ -105,13 +124,15 @@ def apply_manual_tracker_fields(
         desired[config.release_field_id] = release_number
 
     client = YandexTrackerClient(config)
-    try:
-        related_keys = client.related_issue_keys(task_keys, strict=True)
-    except RuntimeError as error:
-        hint = tracker_error_hint(error.__cause__ or error, config.token_env)
-        raise RuntimeError(f"{error}\n{hint}") from error
+    related_keys = tuple(dict.fromkeys(task_keys))
     if not related_keys:
-        raise RuntimeError("Не найдены связанные задачи в Yandex Tracker")
+        raise RuntimeError("В имени ветки Аксиомы нет задач Yandex Tracker.")
+    for key in related_keys:
+        try:
+            client.get_issue(key, fields=("key",))
+        except RuntimeError as error:
+            hint = tracker_error_hint(error, config.token_env)
+            raise RuntimeError(f"Не удалось прочитать задачу {key}: {error}\n{hint}") from error
     summaries: list[str] = []
     failures: list[str] = []
     status_failures: list[str] = []

@@ -99,6 +99,7 @@ class GitLabClient:
         return {
             "iid": str(item.get("iid", iid)),
             "state": str(item.get("state", "")),
+            "merged_at": str(item.get("merged_at") or ""),
             "source_branch": str(item.get("source_branch", "")),
             "target_branch": str(item.get("target_branch", "")),
             "sha": str(item.get("sha", "")),
@@ -106,6 +107,36 @@ class GitLabClient:
             "start_sha": str(diff_refs.get("start_sha", "")),
             "head_sha": str(diff_refs.get("head_sha", "")),
         }
+
+    def _afl_project_items(self, path: str, **filters: str) -> list[dict]:
+        project = urllib.parse.quote(self.config.project_id, safe="")
+        endpoint = f"{self.api_root}/projects/{project}/{path}"
+        params = urllib.parse.urlencode({**filters, "per_page": 100})
+        page = "1"
+        items: list[dict] = []
+        while page:
+            response = self._request("GET", f"{endpoint}?{params}&page={urllib.parse.quote(page)}")
+            if not isinstance(response.data, list):
+                raise GitLabApiError(f"Unexpected response while reading {path}")
+            items.extend(item for item in response.data if isinstance(item, dict))
+            page = response.headers.get("X-Next-Page", "").strip()
+        return items
+
+    def find_afl_branches(self, task_key: str) -> set[str]:
+        branches = self._afl_project_items("repository/branches", search=task_key)
+        pattern = re.compile(rf"(?<![A-Z0-9]){re.escape(task_key)}(?![0-9])", re.IGNORECASE)
+        return {name for item in branches if pattern.search(name := str(item.get("name", "")))}
+
+    def get_afl_branch(self, branch: str) -> None:
+        project = urllib.parse.quote(self.config.project_id, safe="")
+        encoded_branch = urllib.parse.quote(branch, safe="")
+        response = self._request("GET", f"{self.api_root}/projects/{project}/repository/branches/{encoded_branch}")
+        if not isinstance(response.data, dict) or response.data.get("name") != branch:
+            raise GitLabApiError(f"GitLab did not confirm branch {branch}")
+
+    def list_afl_mrs_for_branch(self, branch: str) -> list[dict]:
+        items = self._afl_project_items("merge_requests", source_branch=branch, scope="all", state="all")
+        return [item for item in items if item.get("source_branch") == branch]
 
     def list_linked_merge_requests(self, label: str) -> list[LinkedMergeRequest]:
         """Load open counterpart MRs with one exact project label and their AFLT references."""
@@ -401,12 +432,6 @@ class GitLabClient:
         if not target_sha:
             raise GitLabApiError(f"AFL MR !{iid} has no merge commit SHA")
 
-        project_response = self._request("GET", f"{self.api_root}/projects/{project}")
-        project_data = project_response.data
-        default_branch = str(project_data.get("default_branch", "") if isinstance(project_data, dict) else "")
-        if not default_branch:
-            raise GitLabApiError("Could not determine AFL default branch")
-
         release_matcher = re.compile(release_pattern)
         tags_path = f"/projects/{project}/repository/tags"
         tags_url = f"{self.api_root}{tags_path}?{urllib.parse.urlencode({'per_page': 100})}"
@@ -434,18 +459,17 @@ class GitLabClient:
         if not releases_by_sha:
             raise GitLabApiError("No AFL release Git tags matched the configured pattern")
 
-        # GitLab returns the dev history newest first. Stop as soon as the target
-        # and its nearest tags on both sides have been found.
+        # Follow the dev integration history from newest to oldest. The last
+        # release tag seen before reaching the MR is the closest newer release.
         commits_path = f"/projects/{project}/repository/commits"
         params = urllib.parse.urlencode({
-            "ref_name": default_branch,
+            "ref_name": "dev",
             "per_page": 100,
             "first_parent": "true",
         })
         url = f"{self.api_root}{commits_path}?{params}"
         upper: int | None = None
         target_seen = False
-        lower: int | None = None
         while url:
             response = self._request("GET", url)
             if not isinstance(response.data, list):
@@ -454,37 +478,22 @@ class GitLabClient:
                 if not isinstance(commit, dict):
                     continue
                 sha = str(commit.get("id", ""))
+                tag_numbers = releases_by_sha.get(sha, ())
                 if sha == target_sha:
                     target_seen = True
-                    # A tag on the MR commit itself is the closest upper marker.
-                    if sha in releases_by_sha:
-                        upper = max(releases_by_sha[sha])
+                    if tag_numbers:
+                        return max(tag_numbers)
                     if upper is not None:
-                        break
-                    continue
-                tag_numbers = releases_by_sha.get(sha, ())
-                if not tag_numbers:
-                    continue
-                nearest = max(tag_numbers)
-                if not target_seen:
-                    if upper is None:
-                        upper = nearest
-                else:
-                    lower = nearest
-                    break
-            if upper is not None and lower is not None:
-                break
-            if target_seen and lower is not None:
-                break
+                        return upper
+                elif tag_numbers:
+                    if target_seen:
+                        return max(tag_numbers) + 1
+                    upper = max(tag_numbers)
             next_page = response.headers.get("X-Next-Page", "").strip()
             url = f"{self.api_root}{commits_path}?{params}&page={urllib.parse.quote(next_page)}" if next_page else ""
 
         if not target_seen:
-            raise GitLabApiError(f"AFL MR !{iid} commit is not present in {default_branch} history")
-        if upper is not None:
-            return upper
-        if lower is not None:
-            return lower + 1
+            raise GitLabApiError(f"AFL MR !{iid} commit is not present in dev history")
         raise GitLabApiError("No release Git tag found around the AFL MR commit in dev history")
 
     def update_after_failed_audit(
