@@ -213,11 +213,6 @@ ApplicationWindow {
         id: axiomaContextMenu
         MenuItem { text: "Скопировать ссылку на MR"; onTriggered: backend.copyMrLink("axioma", window.contextAxiomaUrl) }
         MenuItem { text: "Открыть все задачи в Yandex Tracker"; onTriggered: backend.openTrackerTasks(window.contextAxiomaIid) }
-        MenuItem {
-            text: "Обновить задачу в Tracker"
-            enabled: !backend.status7Progress
-            onTriggered: trackerUpdateDialog.showFor(window.contextAxiomaIid, window.contextAxiomaUrl)
-        }
         MenuItem { text: "Обновить метки MR (статус 7)"; enabled: !backend.status7Progress; onTriggered: backend.updateMrTrackerMetadata(window.contextAxiomaIid, window.contextAxiomaUrl) }
         MenuSeparator {}
         MenuItem {
@@ -605,12 +600,12 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Label { Layout.fillWidth: true; text: backend.status7Progress || backend.detail; color: backend.status === "Есть ошибки" ? "#a23b43" : "#738096"; elide: Text.ElideRight; ToolTip.visible: detailMouse.containsMouse; ToolTip.text: text; MouseArea { id: detailMouse; anchors.fill: parent; hoverEnabled: true } }
                         Button {
-                            text: "Обновить задачу в Tracker"
+                            text: "Обновить Tracker и метки MR"
                             enabled: mrList.currentIndex >= 0 && !backend.status7Progress
                             onClicked: {
                                 const item = backend.reviewTarget(mrList.currentIndex)
                                 if (item.url)
-                                    trackerUpdateDialog.showFor(item.iid, item.url)
+                                    backend.updateMrTrackerMetadata(item.iid, item.url)
                             }
                         }
                         Button { text: "Открыть MR"; enabled: mrList.currentIndex >= 0; onClicked: backend.openMr("axioma", mrList.currentIndex) }
@@ -1460,48 +1455,6 @@ ApplicationWindow {
                     enabled: backend.runnerSelectedNoteCount > 0 && !backend.runnerPublishing
                     highlighted: true
                     onClicked: { publishNotesDialog.close(); backend.publishRunnerNotes() }
-                }
-            }
-        }
-    }
-
-    Dialog {
-        id: trackerUpdateDialog
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(window.width - 40, 560)
-        title: "Обновить задачу в Tracker · MR " + iid
-        property string iid: ""
-        property string mrUrl: ""
-        standardButtons: Dialog.Cancel
-        function showFor(selectedIid, selectedUrl) {
-            iid = selectedIid
-            mrUrl = selectedUrl
-            trackerBranch.clear()
-            open()
-        }
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: 10
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                text: "Программа обновит АТП и статус задач. Для смерженного MR релиз определяется по Git-тегам в dev заказчика."
-            }
-            Label { text: "Ветка АФЛ" }
-            TextField {
-                id: trackerBranch
-                Layout.fillWidth: true
-                placeholderText: "Пусто — найти по связи MR или по номеру AFLT"
-            }
-            Button {
-                Layout.alignment: Qt.AlignRight
-                text: "Обновить задачи"
-                highlighted: true
-                enabled: !backend.status7Progress
-                onClicked: {
-                    trackerUpdateDialog.close()
-                    backend.updateTrackerOnly(trackerUpdateDialog.iid, trackerUpdateDialog.mrUrl, trackerBranch.text)
                 }
             }
         }

@@ -971,20 +971,10 @@ class MrGuardBridge(QObject):
 
     @Slot(str, str)
     def updateMrTrackerMetadata(self, iid: str, url: str) -> None:
-        self._update_tracker_or_labels(iid, url, update_labels=True)
-
-    @Slot(str, str, str)
-    def updateTrackerOnly(self, iid: str, url: str, branch: str) -> None:
-        self._update_tracker_or_labels(iid, url, update_labels=False, branch_override=branch.strip())
-
-    def _update_tracker_or_labels(
-        self, iid: str, url: str, *, update_labels: bool,
-        branch_override: str = "",
-    ) -> None:
         if self._status7_progress:
             return
 
-        title = f"{'Статус 7' if update_labels else 'Yandex Tracker'} · MR {iid}"
+        title = f"Статус 7 · MR {iid}"
 
         def reject(message: str) -> None:
             self.actionResult.emit(title, message)
@@ -1009,9 +999,6 @@ class MrGuardBridge(QObject):
             return
         labels = tuple(value.strip() for value in str(mr.get("labels", "")).split(",") if value.strip())
         is_extension = source_project.extension_label in labels
-        if is_extension and not update_labels:
-            reject("Для MR с меткой расширения доступна команда «Обновить метки MR (статус 7)».")
-            return
 
         tracker = config.tracker
         afl = config.linked_gitlab
@@ -1030,11 +1017,11 @@ class MrGuardBridge(QObject):
             if not tracker.atp_field_id.strip():
                 reject("Во вкладке «Yandex Tracker» проверьте ID поля АТП.")
                 return
-            if mr.get("doubtfulLink") and not branch_override:
-                reject("Связь с АФЛ помечена как сомнительная. Проверьте её и укажите точное имя ветки в команде «Обновить задачу в Tracker».")
+            if mr.get("doubtfulLink"):
+                reject("Связь с АФЛ помечена как сомнительная. Проверьте связь MR в таблице.")
                 return
 
-        initial_step = "Поиск метки статуса 7 в GitLab Аксиомы" if update_labels else "Поиск ветки и MR в АФЛ"
+        initial_step = "Поиск метки статуса 7 в GitLab Аксиомы"
         self._set_status7_progress(f"MR {iid} · {initial_step}…")
 
         def update() -> None:
@@ -1048,10 +1035,9 @@ class MrGuardBridge(QObject):
 
             step = initial_step
             try:
-                if update_labels:
-                    axioma = GitLabClient(source_project, get_project_token(source_project), timeout_seconds=8, max_attempts=1)
-                    transfer_label = axioma.find_status_label(7)
-                    labels_to_apply = tuple(dict.fromkeys((transfer_label, source_project.extension_label))) if is_extension else (transfer_label,)
+                axioma = GitLabClient(source_project, get_project_token(source_project), timeout_seconds=8, max_attempts=1)
+                transfer_label = axioma.find_status_label(7)
+                labels_to_apply = tuple(dict.fromkeys((transfer_label, source_project.extension_label))) if is_extension else (transfer_label,)
                 if is_extension:
                     report.append("MR с меткой расширения. Обновляются только метки GitLab.")
                 else:
@@ -1060,7 +1046,7 @@ class MrGuardBridge(QObject):
                     step = progress("Поиск ветки и MR в АФЛ")
                     afl_client = GitLabClient(afl, get_project_token(afl), timeout_seconds=8, max_attempts=1)
                     branch, afl_iid, state, merged_at = self._resolve_tracker_afl(
-                        afl_client, tasks, linked, branch_override
+                        afl_client, tasks, linked
                     )
                     atp_match = re.search(r"(?:^|/)feature/(kaz-\d+)(?:[_-]|$)", branch, re.IGNORECASE)
                     atp = atp_match.group(1).lower() if atp_match else branch
@@ -1080,17 +1066,16 @@ class MrGuardBridge(QObject):
                     messages, failures, status_failures = apply_manual_tracker_fields(tracker, tasks, atp, merged, target_status, release)
                     report.extend(messages)
                     report.extend(f"Ошибка: {failure}" for failure in failures)
-                if update_labels:
-                    step = progress("Запись меток MR в GitLab Аксиомы")
-                    applied = axioma.replace_merge_request_labels(int(iid.lstrip("!")), labels_to_apply)
-                    report.append(f"Метки MR обновлены: {', '.join(applied)}.")
+                step = progress("Запись меток MR в GitLab Аксиомы")
+                applied = axioma.replace_merge_request_labels(int(iid.lstrip("!")), labels_to_apply)
+                report.append(f"Метки MR обновлены: {', '.join(applied)}.")
                 result = "Выполнено с ошибками в Tracker" if failures else "Готово"
             except Exception as error:
                 result = "Ошибка"
                 report.append(f"{step}: {error}")
                 if step == "Запись меток MR в GitLab Аксиомы":
                     report.append("Проверьте метки MR в GitLab и права записи: для этой операции нужен токен Аксиомы с доступом api.")
-                if step == initial_step and update_labels:
+                if step == initial_step:
                     report.append("Проверьте подключение к GitLab Аксиомы и наличие единственной проектной метки статуса 7.")
             self.events.put(("status7_result", {
                 "title": f"{title} · {result}", "report": report, "manual_keys": status_failures,
@@ -1100,12 +1085,12 @@ class MrGuardBridge(QObject):
 
     @staticmethod
     def _resolve_tracker_afl(
-        client: GitLabClient, tasks: tuple[str, ...], linked: tuple[dict[str, Any], ...], branch_override: str,
+        client: GitLabClient, tasks: tuple[str, ...], linked: tuple[dict[str, Any], ...],
     ) -> tuple[str, int | None, str, str]:
-        if not branch_override and linked:
+        if linked:
             if len(linked) != 1:
                 found = ", ".join(str(row.get("iid", "")) for row in linked)
-                raise ValueError(f"Найдено несколько связанных MR АФЛ: {found}. Укажите точное имя ветки.")
+                raise ValueError(f"Найдено несколько связанных MR АФЛ: {found}. Проверьте связи в таблице.")
             iid = int(str(linked[0]["iid"]).lstrip("!"))
             item = client.get_merge_request_review_state(iid)
             branch, state = item["source_branch"], item["state"]
@@ -1113,14 +1098,12 @@ class MrGuardBridge(QObject):
                 raise ValueError(f"GitLab не вернул имя исходной ветки MR АФЛ !{iid}.")
             return branch, iid, state, item["merged_at"]
 
-        branch = branch_override
-        if not branch:
-            branches = set().union(*(client.find_afl_branches(key) for key in tasks))
-            if not branches:
-                raise ValueError("Нет связанной ветки в АФЛ. Если её имя не содержит AFLT, укажите его в команде «Обновить задачу в Tracker».")
-            if len(branches) > 1:
-                raise ValueError(f"Найдено несколько веток АФЛ: {', '.join(sorted(branches))}. Укажите точное имя ветки.")
-            branch = next(iter(branches))
+        branches = set().union(*(client.find_afl_branches(key) for key in tasks))
+        if not branches:
+            raise ValueError(f"Нет связанной ветки в АФЛ. Ключи для поиска: {', '.join(tasks)}.")
+        if len(branches) > 1:
+            raise ValueError(f"Найдено несколько веток АФЛ: {', '.join(sorted(branches))}.")
+        branch = next(iter(branches))
 
         mrs = client.list_afl_mrs_for_branch(branch)
         active = [item for item in mrs if item.get("state") in {"opened", "merged"}]
